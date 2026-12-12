@@ -6,6 +6,8 @@
 
 **Open-source Proof-of-Work cryptocurrency · Public Mainnet · MIT License**
 
+**AuronQ Observer Pro 0.3.0 — Android network monitor (PL/EN):** [Download APK](https://raw.githubusercontent.com/promirmir/AuronQ/main/apps/AuronQ-Observer-0.3.0.apk). Experimental read-only monitor with local AQM64 checks and network analytics; not a full consensus-validating node.
+
 ## Exchange listings & independent integration
 
 
