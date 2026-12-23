@@ -4,7 +4,7 @@ const html=require('node:fs').readFileSync(__dirname+'/web/index.html','utf8');
 const code=html.slice(html.indexOf('let startup=null'),html.indexOf('function toast(',html.indexOf('let startup=null')));
 const elements={}, $=id=>elements[id]??={style:{},dataset:{}};
 let t=0, response;
-const ctx=vm.createContext({$,performance:{now:()=>t},lang:'pl',AbortController,setTimeout,clearTimeout,
+const ctx=vm.createContext({$,num:String,performance:{now:()=>t},lang:'pl',AbortController,setTimeout,clearTimeout,
   fetch:async()=>({ok:!!response,json:async()=>response})});
 vm.runInContext(code,ctx);
 (async()=>{
@@ -24,6 +24,11 @@ vm.runInContext(code,ctx);
  ctx.lang='en';response={phase:'preparing',replay:{...p,step:'save',total:0,idle:0}};
  await poll();
  assert.match($('startupMessage').textContent,/Saving/);
+ assert.equal($('replayBar').hidden,true);
+ response={phase:'connected',node_running:true,peers:4,peer_age:1,peer_height:500,height:300};await poll();
+ assert.equal($('replayBar').value,300);
+ assert.match($('startupMetrics').textContent,/60%/);
+ response.peer_age=121;response.phase='searching';await poll();
  assert.equal($('replayBar').hidden,true);
  response={phase:'error',error:'test error'};await poll();
  assert.equal($('startupMessage').textContent,'test error');

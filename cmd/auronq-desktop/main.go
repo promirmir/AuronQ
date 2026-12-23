@@ -25,7 +25,7 @@ import (
 	aq "auronq/internal/auronq"
 )
 
-const desktopVersion = "1.7.14"
+const desktopVersion = "1.7.14-startup-test"
 
 //go:embed web/*
 var webFS embed.FS
@@ -90,6 +90,8 @@ type replayStatus struct {
 }
 
 type desktopStartupState struct {
+	PeerHeight uint64 `json:"peer_height"`
+	PeerAge *int `json:"peer_age,omitempty"`
 	Replay *replayStatus `json:"replay,omitempty"`
 	Version       string `json:"version"`
 	Phase         string `json:"phase"`
@@ -226,38 +228,18 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(cfg, "AuronQ-Progress-Test")
+	base := filepath.Join(cfg, "AuronQ-Standalone-Test")
 	a := &App{baseDir: base, walletsDir: filepath.Join(base, "wallets"), nodeDir: filepath.Join(base, "nodes"), networkPath: filepath.Join(base, "network.json"), peerBookPath: filepath.Join(base, "peers.json"), peerBook: map[string][]string{}, nodeURL: "http://127.0.0.1:18444", exit: make(chan struct{}, 1)}
 	for _, d := range []string{a.baseDir, a.walletsDir, a.nodeDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return nil, err
 		}
 	}
-	// Zero-touch public release bootstrap. A clean installation imports the
-	// validated release-side network.json. On upgrades, immutable consensus
-	// parameters are never replaced; only bootstrap metadata from a bundled file
-	// with the exact same Network ID is merged into the existing configuration.
-	// This lets an older installation learn newly published official bootstrap
-	// manifests without deleting wallets, chain data, or user-configured peers.
-	if exe, e := os.Executable(); e == nil {
-		bundled := filepath.Join(filepath.Dir(exe), "network.json")
-		if bundledNet, e := aq.LoadNetwork(bundled); e == nil {
-			if _, statErr := os.Stat(a.networkPath); os.IsNotExist(statErr) {
-				if b, readErr := os.ReadFile(bundled); readErr == nil {
-					tmp := a.networkPath + ".tmp"
-					if writeErr := os.WriteFile(tmp, b, 0600); writeErr == nil {
-						if renameErr := os.Rename(tmp, a.networkPath); renameErr != nil {
-							_ = os.Remove(tmp)
-						}
-					}
-				}
-			} else if existingNet, loadErr := aq.LoadNetwork(a.networkPath); loadErr == nil && existingNet.NetworkID() == bundledNet.NetworkID() {
-				if mergeBootstrapMetadata(existingNet, bundledNet) {
-					_ = aq.SaveNetwork(a.networkPath, existingNet)
-				}
-			}
-		}
-	}
+	if _, err := os.Stat(a.networkPath); os.IsNotExist(err) {
+		tmp := a.networkPath+".tmp"
+		if err:=os.WriteFile(tmp,[]byte(testNetwork),0600);err!=nil{return nil,err}
+		if err:=os.Rename(tmp,a.networkPath);err!=nil{return nil,err}
+	} else if err!=nil{return nil,err}
 	if b, e := os.ReadFile(a.peerBookPath); e == nil {
 		_ = json.Unmarshal(b, &a.peerBook)
 		if a.peerBook == nil {
@@ -292,15 +274,7 @@ func newApp() (*App, error) {
 }
 
 func (a *App) loadBundledBootstrap() {
-	exe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	path := filepath.Join(filepath.Dir(exe), "bootstrap.json")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
+	b:=[]byte(testBootstrap)
 	var m aq.BootstrapManifest
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
@@ -489,6 +463,7 @@ func (a *App) startupSnapshot() desktopStartupState {
 		Version: desktopVersion, NetworkLoaded: a.network != nil,
 		NodeRunning: a.nodeRun, Error: a.nodeErr,
 	}
+	node:=a.node
 	starting, stage, nodeURL := a.nodeStarting, a.nodeStage, a.nodeURL
 	if starting && a.replay.Step != "" {
 		progress := a.replay
@@ -522,7 +497,14 @@ func (a *App) startupSnapshot() desktopStartupState {
 		return out
 	}
 	out.Height, out.Peers = st.Height, st.Peers
-	if st.Peers == 0 {
+	if node!=nil{
+		height,at:=node.LastPeerReport()
+		if !at.IsZero(){
+			age:=int(time.Since(at)/time.Second)
+			out.PeerHeight,out.PeerAge=height,&age
+		}
+	}
+	if st.Peers == 0 || (node!=nil && (out.PeerAge==nil || *out.PeerAge>120)) {
 		out.Phase, out.Message = "searching", "Sprawdzanie dostępnych peerów P2P..."
 	} else {
 		out.Phase, out.Message = "connected", "Połączono z peerami. Lokalny łańcuch może nadal się synchronizować."
@@ -981,12 +963,15 @@ func (a *App) startNode() (startErr error) {
 	if err := os.MkdirAll(networkNodeDir, 0700); err != nil {
 		return err
 	}
-	chain, err := aq.OpenChainWithProgress(networkNodeDir, n, func(step string, done, total int) {
+	report := func(step string, done, total int) {
 		a.mu.Lock()
 		a.replay = replayStatus{Step: step, Done: done, Total: total}
 		a.replayChange = time.Now()
 		a.mu.Unlock()
-	})
+	}
+	src:=filepath.Join(filepath.Dir(a.baseDir),"AuronQ","nodes",n.NetworkID().String(),"blocks")
+	if err:=stageBlocks(src,filepath.Join(networkNodeDir,"blocks"),report);err!=nil{return fmt.Errorf("Kopiowanie bloków: %w",err)}
+	chain,err:=aq.OpenChainWithProgress(networkNodeDir,n,report)
 	if err != nil {
 		return err
 	}

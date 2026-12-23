@@ -29,7 +29,17 @@ type NodeConfig struct {
 	LookupHost    func(context.Context, string) ([]string, error)
 }
 
+// LastPeerReport is a UI hint, never a trusted synchronization target.
+func (n *Node) LastPeerReport() (uint64,time.Time) {
+	n.reportMu.Lock()
+	defer n.reportMu.Unlock()
+	return n.reportHeight,n.reportTime
+}
+
 type Node struct {
+	reportMu sync.Mutex
+	reportHeight uint64
+	reportTime time.Time
 	Chain      *Chain
 	cfg        NodeConfig
 	server     *http.Server
@@ -1627,6 +1637,9 @@ func (n *Node) syncPeer(peer string) error {
 	if hello.ProtocolVersion != 1 || hello.NetworkID != n.Chain.NetworkID() {
 		return errors.New("peer network mismatch")
 	}
+	n.reportMu.Lock()
+	n.reportHeight, n.reportTime = hello.Height, time.Now()
+	n.reportMu.Unlock()
 	go n.announceSelf(peer)
 	if hello.Advertise != "" {
 		go n.verifyAndAddPeer(hello.Advertise)
