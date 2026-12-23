@@ -227,6 +227,7 @@ async function loadHistory(name){const h=$('historyWallet');name=name||h?.value|
 function openTxDetail(i){const r=historyItems[i];if(!r)return;const dt=r.timestamp?new Date(r.timestamp*1000).toLocaleString(locale()):'—';const h=r.height===undefined||r.height===null?'mempool':'#'+r.height;$('txDetailBody').innerHTML=`<div>${t('Typ')}</div><div>${esc(historyType(r.type))}</div><div>${t('Status')}</div><div>${esc(historyStatus(r.status))}</div><div>${t('TXID')}</div><div class="mono copy" onclick="copyText('${esc(r.txid)}')">${esc(r.txid)}</div><div>${t('Blok')}</div><div>${esc(h)}</div><div>${t('Czas')}</div><div>${esc(dt)}</div><div>${t('Potwierdzenia')}</div><div>${num(r.confirmations||0)}</div><div>${t('Kwota')}</div><div>${esc(r.amount)} AURQ</div><div>${t('Opłata')}</div><div>${esc(r.fee)} AURQ</div><div>${t('Zmiana salda')}</div><div>${esc(r.net)} AURQ</div><div>${t('Wejścia / wyjścia')}</div><div>${num(r.inputs)} / ${num(r.outputs)}</div>`;$('txDetailDlg').showModal()}
 function prefillSend(name){resetLimit();showView('send');$('sendWallet').value=name;$('sendTo').focus()}
 let limitRequest=0;
+$('sendAmount').addEventListener('input',resetLimit);
 function resetLimit(){limitRequest++;$('limitInfo').textContent=''}
 $('sendWallet').addEventListener('change',resetLimit);
 $('sendLimit').onclick=async()=>{
@@ -235,14 +236,40 @@ $('sendLimit').onclick=async()=>{
   const id=limitRequest;
   if(!wallet)return toast(t('Wybierz portfel'),'err');
   try{
-    const j=await api('/api/send/limit',{Wallet:wallet});
+    const amount=$('sendAmount').value.trim();
+    const j=await api('/api/send/limit',{Wallet:wallet,Amount:amount});
     if(id!==limitRequest||wallet!==$('sendWallet').value)return;
     $('limitInfo').textContent=lang==='en'
       ?'Estimate for '+wallet+': max '+j.max+' AURQ in one payment, fee '+j.fee+' AURQ ('+j.inputs+' inputs). Refresh after confirmation.'
       :'Szacunek dla '+wallet+': maks. '+j.max+' AURQ w jednym przelewie, opłata '+j.fee+' AURQ (wejścia: '+j.inputs+'). Odśwież po potwierdzeniu.';
+    if(amount){
+      const en=lang==='en',info=$('limitInfo');
+      info.append(document.createTextNode(en?' Self-payments: '+j.merges+'. Estimated total fees including payment: '+j.fees+' AURQ.':' Konsolidacje: '+j.merges+'. Szacowane opłaty łącznie z przelewem: '+j.fees+' AURQ.'));
+      if(j.merges>0){
+        const btn=document.createElement('button');
+        btn.type='button';btn.className='btn ghost';
+        btn.textContent=en?'Review one self-payment':'Sprawdź pierwszy krok konsolidacji';
+        info.append(btn);
+        btn.onclick=async()=>{
+          if(id!==limitRequest||wallet!==$('sendWallet').value||amount!==$('sendAmount').value.trim()||$('sendBtn').disabled)return;
+          if(!$('sendPassword').value){$('sendPassword').focus();return}
+          const question=en?'Consolidate only. No payment to recipient. This links your inputs. Wait for confirmation before continuing.':'Tylko konsolidacja. Odbiorca nic nie otrzyma. Operacja powiąże Twoje wejścia. Przed kolejnym krokiem poczekaj na potwierdzenie.';
+          if(!confirm(question+'\n'+wallet+' → '+j.address+'\n'+j.first+' AURQ\n'+(en?'Fee: ':'Opłata: ')+j.firstFee+' AURQ'))return;
+          btn.disabled=true;$('sendBtn').disabled=true;
+          try{
+            const res=await api('/api/send',{Wallet:wallet,Password:$('sendPassword').value,To:'',Amount:j.first,Consolidate:true,Source:j.address,Target:amount,MergeFee:j.firstFee});
+            resetLimit();
+            info.textContent=(en?'Self-payment sent. Wait for confirmation and recalculate. ':'Wysłano do siebie. Poczekaj na potwierdzenie i przelicz ponownie. ')+res.txid;
+          }catch(x){
+            resetLimit();
+            info.textContent=x.message+(en?' Check history before retrying.':' Przed ponowieniem sprawdź historię.');
+          }finally{$('sendPassword').value='';$('sendBtn').disabled=false}
+        };
+      }
+    }
   }catch(x){if(id===limitRequest)toast(x.message,'err')}
 };
-$('sendForm').onsubmit=async e=>{e.preventDefault();const wallet=$('sendWallet').value,to=$('sendTo').value.trim(),amount=$('sendAmount').value.trim(),password=$('sendPassword').value;if(!wallet)return toast(t('Wybierz portfel'),'err');if(!confirm(lang==='en'?`Send ${amount} AURQ\n\nto:\n${to}\n\nfrom wallet ${wallet}?`:`Wysłać ${amount} AURQ\n\ndo:\n${to}\n\nz portfela ${wallet}?`))return;$('sendBtn').disabled=true;try{const j=await api('/api/send',{Wallet:wallet,Password:password,To:to,Amount:amount});resetLimit();$('sendPassword').value='';$('sendAmount').value='';$('sendTo').value='';toast(t('Transakcja wysłana • opłata')+' '+j.fee+' AURQ');await refresh()}catch(x){toast(x.message,'err')}finally{$('sendBtn').disabled=false}};
+$('sendForm').onsubmit=async e=>{e.preventDefault();if($('sendBtn').disabled)return;const wallet=$('sendWallet').value,to=$('sendTo').value.trim(),amount=$('sendAmount').value.trim(),password=$('sendPassword').value;if(!wallet)return toast(t('Wybierz portfel'),'err');if(!confirm(lang==='en'?`Send ${amount} AURQ\n\nto:\n${to}\n\nfrom wallet ${wallet}?`:`Wysłać ${amount} AURQ\n\ndo:\n${to}\n\nz portfela ${wallet}?`))return;$('sendBtn').disabled=true;try{const j=await api('/api/send',{Wallet:wallet,Password:password,To:to,Amount:amount});resetLimit();$('sendPassword').value='';$('sendAmount').value='';$('sendTo').value='';toast(t('Transakcja wysłana • opłata')+' '+j.fee+' AURQ');await refresh()}catch(x){toast(x.message,'err')}finally{$('sendBtn').disabled=false}};
 $('minerForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/miner/start',{Wallet:$('minerWallet').value,Threads:Number($('minerThreads').value),PublicNode:true});toast(t('Mining uruchomiony'));await refresh()}catch(x){toast(x.message,'err')}};
 async function stopMiner(){try{await api('/api/miner/stop');toast(t('Mining zatrzymany'));await refresh()}catch(x){toast(x.message,'err')}}
 async function toggleNode(){try{await api(state?.node_running?'/api/node/stop':'/api/node/start');toast(state?.node_running?t('Node zatrzymany'):t('Node uruchomiony'));setTimeout(refresh,300)}catch(x){toast(x.message,'err')}}
