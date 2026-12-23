@@ -1128,7 +1128,7 @@ func (a *App) handleSendLimit(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, errors.New("node nie jest uruchomiony"))
 		return
 	}
-	us, err := chain.UTXOsForAddress(wf.Address, false)
+	us, err := chain.DesktopPaymentInputs(wf.Address)
 	if err != nil {
 		apiError(w, 400, err)
 		return
@@ -1166,9 +1166,9 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.RLock()
-	run := a.nodeRun
+	run, chain := a.nodeRun, a.chain
 	a.mu.RUnlock()
-	if !run {
+	if !run || chain == nil {
 		apiError(w, 400, errors.New("node nie jest uruchomiony"))
 		return
 	}
@@ -1194,7 +1194,7 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cl := aq.NewClient(a.nodeURL)
-	us, err := cl.UTXOs(wa.Address())
+	us, err := chain.DesktopPaymentInputs(wa.Address())
 	if err != nil {
 		apiError(w, 400, err)
 		return
