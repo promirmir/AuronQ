@@ -888,6 +888,36 @@ func (c *Chain) BuildTemplate(minerAddress string) (Block, error) {
 func (c *Chain) UTXOsForAddress(addr string, includeImmature bool) ([]UTXORecord, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	return c.utxosForAddressLocked(addr, includeImmature)
+}
+
+// DesktopPaymentInputs checks the same locked snapshot for both quotes and
+// sends. Never transparently substitute other funds for a pending payment.
+func (c *Chain) DesktopPaymentInputs(addr string) ([]UTXORecord, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	us, err := c.utxosForAddressLocked(addr, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.mempool) == 0 {
+		return us, nil
+	}
+	owned := make(map[OutPoint]bool, len(us))
+	for _, u := range us {
+		owned[u.OutPoint] = true
+	}
+	for _, entry := range c.mempool {
+		for _, in := range entry.Tx.Inputs {
+			if owned[OutPoint{in.PrevTx, in.PrevIndex}] {
+				return nil, errors.New("pending wallet transaction: check history and wait for confirmation before retrying")
+			}
+		}
+	}
+	return us, nil
+}
+
+func (c *Chain) utxosForAddressLocked(addr string, includeImmature bool) ([]UTXORecord, error) {
 	net, scheme, kh, err := DecodeAddress(addr)
 	if err != nil {
 		return nil, err
