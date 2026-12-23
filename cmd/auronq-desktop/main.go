@@ -345,6 +345,7 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/wallet/export", a.handleWalletExport)
 	mux.HandleFunc("/api/wallet/history", a.handleWalletHistory)
 	mux.HandleFunc("/api/send/limit", a.guard(a.handleSendLimit))
+	mux.HandleFunc("/api/send/receipt", a.guard(a.handleReceipt))
 	mux.HandleFunc("/api/send", a.guard(a.handleSend))
 	mux.HandleFunc("/api/miner/start", a.guard(a.handleMinerStart))
 	mux.HandleFunc("/api/miner/stop", a.guard(a.handleMinerStop))
@@ -1194,6 +1195,14 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cl := aq.NewClient(a.nodeURL)
+	path := receiptPath(a.baseDir, wa.Address())
+	if previous, readErr := readReceipt(path); readErr != nil || previous != "" {
+		if readErr == nil {
+			readErr = pendingError(previous)
+		}
+		apiError(w, 409, readErr)
+		return
+	}
 	us, err := chain.DesktopPaymentInputs(wa.Address())
 	if err != nil {
 		apiError(w, 400, err)
@@ -1225,9 +1234,14 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	id := tx.ID().String()
+	if err := reserveReceipt(path, id); err != nil {
+		apiError(w, 409, err)
+		return
+	}
 	res, err := cl.SubmitTx(tx)
-	if err != nil {
-		apiError(w, 400, err)
+	if err != nil || res.TXID.String() != id {
+		apiError(w, 409, pendingError(id))
 		return
 	}
 	a.addLog("Wysłano " + aq.FormatAmount(amt) + " AURQ  tx " + short(res.TXID.String()))
