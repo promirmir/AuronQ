@@ -21,17 +21,20 @@ import (
 )
 
 const (
-	mobileVersion       = "0.5.5-alpha-p2p"
+	mobileVersion       = "0.5.9-alpha-light-quorum"
 	mainnetNetworkID    = "44e62c2ace002a6660c14e252173c1aa303529c68e40c998e92da2b453f44f30b1e58c94d533587e2186004593fb856c433fcdb5418ed430ec8617e29529365c"
 	bootstrapManifestURL = "https://raw.githubusercontent.com/promirmir/AuronQ/main/bootstrap.json"
 )
 
 var bundledBootstrapPeers = []string{
-	"https://mir.taild63f46.ts.net",
-	"https://desktop-4nifg1j.taild63f46.ts.net",
-	"http://45.88.201.77:18444",
-	"http://54.38.81.30:18444",
-	"http://69.173.206.211:18444",
+	"http://149.202.91.156:18444",
+	"http://15.235.225.214:18444",
+	"http://164.132.169.5:18444",
+	"http://51.222.240.201:18444",
+	"http://13.140.74.146:18444",
+	"http://146.59.217.34:18444",
+	"http://194.110.207.11:18444",
+	"http://47.165.130.205:18444",
 }
 
 type bootstrapManifest struct {
@@ -210,8 +213,8 @@ func observeNodes(candidates []string) []mobileNodeObservation {
 	}
 
 	// Do not make the mobile UI wait for every stale/dead endpoint once at least
-	// one Mainnet peer answered. Keep a short grace window to collect a second
-	// peer for quorum while preserving a six-second cold-start ceiling.
+	// one Mainnet peer answered. Keep a short grace window to collect three
+	// independent netgroups when available, while preserving a six-second ceiling.
 	deadline := time.NewTimer(6 * time.Second)
 	defer deadline.Stop()
 	var grace *time.Timer
@@ -229,8 +232,21 @@ func observeNodes(candidates []string) []mobileNodeObservation {
 			if r.ok {
 				out = append(out, r.obs)
 				if len(out) == 1 && pending > 0 {
-					grace = time.NewTimer(750 * time.Millisecond)
+					grace = time.NewTimer(1800 * time.Millisecond)
 					graceC = grace.C
+				}
+			}
+			// Stop as soon as three genuinely different public IP netgroups
+			// report an identical tip and chain work. Their account data still
+			// needs separate agreement before showing any balance.
+			if len(out) >= 3 {
+				groups := map[string][]mobileNodeObservation{}
+				for _, o := range out { groups[mobileStateKey(o)] = append(groups[mobileStateKey(o)], o) }
+				for _, sameChain := range groups {
+					if hasThreeObservedNetgroups(sameChain) {
+						if grace != nil { grace.Stop() }
+						return finish()
+					}
 				}
 			}
 			if pending == 0 {
@@ -249,6 +265,26 @@ func observeNodes(candidates []string) []mobileNodeObservation {
 		}
 	}
 	return finish()
+}
+
+// mobileNetgroupKey intentionally counts public IPv4 /16 groups, not raw IPs.
+// DNS names and unknown network topologies do not count toward the fast
+// wallet-balance threshold; this does not establish operator independence.
+func mobileNetgroupKey(node string) string {
+    u, err := url.Parse(node)
+    if err != nil { return "" }
+    ip := net.ParseIP(u.Hostname()).To4()
+    if ip == nil || mobileNonPublicIP(ip) { return "" }
+    return fmt.Sprintf("%d.%d", ip[0], ip[1])
+}
+
+func hasThreeObservedNetgroups(obs []mobileNodeObservation) bool {
+    groups := map[string]bool{}
+    for _, o := range obs {
+        g := mobileNetgroupKey(o.Node)
+        if g != "" { groups[g] = true }
+    }
+    return len(groups) >= 3
 }
 
 func mobileStateKey(o mobileNodeObservation) string {
@@ -793,53 +829,69 @@ func checkNode(base string) error {
 	return err
 }
 
-func DiscoverNode() (string, error) {
-	// Fresh installs first use the peer snapshot bundled into the APK. The GitHub
-	// manifest is only an optional freshness source, not a runtime authority.
-	// After the first successful contact, Android persists peers learned directly
-	// from AuronQ /p2p/hello and tries those cached network peers before calling
-	// this function again.
-	manifestPeers, manifestErr := fetchManifest()
+func chooseReachableMobileNode(raw []string) (string, error) {
 	seen := map[string]bool{}
-	candidates := make([]string, 0, len(bundledBootstrapPeers)+len(manifestPeers))
-	add := func(p string) {
+	candidates := make([]string, 0, len(raw))
+	for _, p := range raw {
 		p = normalizeMobileNode(p)
 		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		candidates = append(candidates, p)
+	}
+	obs := observeNodes(candidates)
+	selected, _, err := chooseNodeQuorum(obs)
+	if err != nil {
+		return "", err
+	}
+	return selected.Node, nil
+}
+
+func DiscoverResilientNode(preferred, knownJSON string) (string, error) {
+	// The critical path is fully independent of GitHub: preferred/cached peers and
+	// the bundled release snapshot are probed concurrently first. Only if none of
+	// them answers as the exact AuronQ Mainnet do we ask the optional GitHub
+	// manifest for fresher discovery metadata.
+	seen := map[string]bool{}
+	candidates := make([]string, 0, maxMobileProbeCandidates)
+	add := func(p string) {
+		p = normalizeMobileNode(p)
+		if p == "" || seen[p] || len(candidates) >= maxMobileProbeCandidates {
 			return
 		}
 		seen[p] = true
 		candidates = append(candidates, p)
 	}
-	for _, p := range bundledBootstrapPeers {
+	add(preferred)
+	for _, p := range mobileCandidates(knownJSON) {
 		add(p)
 	}
+	if node, err := chooseReachableMobileNode(candidates); err == nil {
+		return node, nil
+	}
+
+	manifestPeers, manifestErr := fetchManifest()
+	fallback := make([]string, 0, len(manifestPeers))
 	for _, p := range manifestPeers {
-		add(p)
-	}
-
-	// Rotate the starting point so one bundled address is not permanently favored.
-	if len(candidates) > 1 {
-		start := int(time.Now().UnixNano() % int64(len(candidates)))
-		rotated := append([]string(nil), candidates[start:]...)
-		rotated = append(rotated, candidates[:start]...)
-		candidates = rotated
-	}
-
-	var lastErr error
-	for _, p := range candidates {
-		if err := checkNode(p); err == nil {
-			return p, nil
-		} else {
-			lastErr = err
+		p = normalizeMobileNode(p)
+		if p == "" || seen[p] {
+			continue
 		}
+		seen[p] = true
+		fallback = append(fallback, p)
 	}
-	if manifestErr != nil {
-		return "", fmt.Errorf("no reachable AuronQ Mainnet node; optional manifest: %v; last node: %v", manifestErr, lastErr)
+	if node, err := chooseReachableMobileNode(fallback); err == nil {
+		return node, nil
+	} else if manifestErr != nil {
+		return "", fmt.Errorf("no reachable local/bundled AuronQ Mainnet peer; optional manifest unavailable: %v; manifest peers: %v", manifestErr, err)
+	} else {
+		return "", fmt.Errorf("no reachable AuronQ Mainnet peer: %v", err)
 	}
-	if lastErr != nil {
-		return "", fmt.Errorf("no reachable AuronQ Mainnet node: %v", lastErr)
-	}
-	return "", errors.New("no reachable AuronQ Mainnet node")
+}
+
+func DiscoverNode() (string, error) {
+	return DiscoverResilientNode("", "[]")
 }
 
 func Status(nodeURL string) (string, error) {
@@ -1138,6 +1190,277 @@ func SendMultiVerified(knownNodesJSON, walletPath, password, to, amount, verifie
 	}
 	b, _ := json.Marshal(out)
 	return string(b), nil
+}
+
+// FastBalanceOnObservedChain is a UI-only, peer-reported balance read.
+// This intentionally does NOT verify header PoW and MUST NOT grant spending
+// authority. Wallet transaction creation still uses SendMultiVerified.
+func FastBalanceOnObservedChain(knownNodesJSON, address, tip, work string, height int64) (string, error) {
+    netByte, _, _, err := aq.DecodeAddress(strings.TrimSpace(address))
+    if err != nil || netByte != aq.MainnetNetworkByte {
+        return "", errors.New("invalid AuronQ Mainnet address")
+    }
+    obs, err := verifiedStateObservations(knownNodesJSON, tip, work, height)
+    if err != nil { return "", err }
+    // One node per public /16 netgroup: three machines in one hosting range
+    // are not counted as independent confirmations.
+    byGroup := map[string]mobileNodeObservation{}
+    for _, o := range obs {
+        group := mobileNetgroupKey(o.Node)
+        if group == "" { continue }
+        if _, exists := byGroup[group]; !exists { byGroup[group] = o }
+    }
+    if len(byGroup) < 3 { return "", errors.New("less than three agreeing public network groups") }
+    type balanceObservation struct {
+        Node string
+        Spendable uint64
+        Total uint64
+    }
+    ch := make(chan balanceObservation, len(byGroup))
+    for _, o := range byGroup {
+        node := o.Node
+        go func() {
+            cl := aq.NewClient(node)
+            cl.HTTP = mobileHTTP(6 * time.Second)
+            result, err := cl.Balance(address)
+            if err == nil {
+                ch <- balanceObservation{Node:node,Spendable:result.Spendable,Total:result.Total}
+            } else {
+                ch <- balanceObservation{}
+            }
+        }()
+    }
+    // Never wait serially for dead endpoints. Three matching responses are
+    // enough for a clearly *peer-reported* view, not for spending authority.
+    deadline := time.NewTimer(6 * time.Second)
+    defer deadline.Stop()
+    groups := map[string][]balanceObservation{}
+    pending := len(byGroup)
+    for pending > 0 {
+        select {
+        case result := <-ch:
+            pending--
+            if result.Node == "" { continue }
+            key := fmt.Sprintf("%d|%d", result.Spendable, result.Total)
+            groups[key] = append(groups[key], result)
+            if len(groups[key]) >= 3 {
+                agreed := groups[key]
+                names := make([]string, 0, len(agreed))
+                for _, b := range agreed { names = append(names, b.Node) }
+                sort.Strings(names)
+                payload := map[string]any{
+                    "address":strings.TrimSpace(address),
+                    "spendable_atoms":result.Spendable,
+                    "total_atoms":result.Total,
+                    "spendable":aq.FormatAmount(result.Spendable),
+                    "total":aq.FormatAmount(result.Total),
+                    "peer_observed":len(byGroup),
+                    "peer_agreement":len(agreed),
+                    "agreement_nodes":names,
+                    "state_trust":"peer-reported-not-independent-aqm64",
+                }
+                raw, _ := json.Marshal(payload)
+                return string(raw), nil
+            }
+        case <-deadline.C:
+            return "", errors.New("three independent network groups did not confirm the same balance")
+        }
+    }
+    return "", errors.New("conflicting or insufficient peer-reported balances")
+}
+
+
+ // lightStateNetgroups filters peer-reported tip/work/height to one reachable
+ // Mainnet node per public IPv4 /16 network. This is NOT AQM64 proof or
+ // evidence that the hosting operators are independent.
+func lightStateNetgroups(knownNodesJSON, tip, work string, height int64) ([]mobileNodeObservation, error) {
+    observations, err := verifiedStateObservations(knownNodesJSON, tip, work, height)
+    if err != nil { return nil, err }
+    nodes := distinctLightNetgroups(observations)
+    if len(nodes) < 3 {
+        return nil, errors.New("light mode needs three public IPv4 /16 groups on the exact same chain tip")
+    }
+    return nodes, nil
+}
+
+// One representative per publicly routable /16. DNS/private ranges cannot
+// accidentally satisfy a quorum; explicit sorting gives deterministic picks.
+func distinctLightNetgroups(observations []mobileNodeObservation) []mobileNodeObservation {
+    byGroup := make(map[string]mobileNodeObservation)
+    for _, o := range observations {
+        group := mobileNetgroupKey(o.Node)
+        if group == "" { continue }
+        if previous, exists := byGroup[group]; !exists || o.Node < previous.Node {
+            byGroup[group] = o
+        }
+    }
+    nodes := make([]mobileNodeObservation, 0, len(byGroup))
+    for _, node := range byGroup { nodes = append(nodes, node) }
+    sort.Slice(nodes, func(i, j int) bool { return nodes[i].Node < nodes[j].Node })
+    return nodes
+}
+
+// LightHistoryOnObservedChain fetches history from independently routed
+// peer groups without requiring the phone to replay thousands of AQM64 hashes.
+// Chain validity is peer-reported; two identical confirmed histories are needed.
+// Pending mempool entries may differ between honest nodes.
+func LightHistoryOnObservedChain(knownNodesJSON, address, tip, work string, height int64, limit int) (string, error) {
+    netByte, _, _, err := aq.DecodeAddress(strings.TrimSpace(address))
+    if err != nil || netByte != aq.MainnetNetworkByte {
+        return "", errors.New("invalid AuronQ Mainnet address")
+    }
+    if limit < 1 { limit = 50 }
+    if limit > 250 { limit = 250 }
+    nodes, err := lightStateNetgroups(knownNodesJSON, tip, work, height)
+    if err != nil { return "", err }
+    type response struct { observation historyObservation; ok bool }
+    ch := make(chan response, len(nodes))
+    for _, node := range nodes {
+        node := node.Node
+        go func() {
+            cl := aq.NewClient(node)
+            cl.HTTP = mobileHTTP(6 * time.Second)
+            items, err := cl.History(address, limit)
+            if err != nil { ch <- response{}; return }
+            ch <- response{observation: historyObservation{
+                Node: node, Items: items, Key: historyFingerprint(items),
+            }, ok: true}
+        }()
+    }
+    deadline := time.NewTimer(7 * time.Second)
+    defer deadline.Stop()
+    groups := map[string][]historyObservation{}
+    observed := 0
+    pending := len(nodes)
+    for pending > 0 {
+        select {
+        case r := <-ch:
+            pending--
+            if !r.ok { continue }
+            observed++
+            groups[r.observation.Key] = append(groups[r.observation.Key], r.observation)
+            if len(groups[r.observation.Key]) >= 2 {
+                agreed := groups[r.observation.Key]
+                names := make([]string, 0, len(agreed))
+                for _, h := range agreed { names = append(names, h.Node) }
+                sort.Strings(names)
+                items := mergeHistoryPending(agreed)
+                if len(items) > limit { items = items[:limit] }
+                out := map[string]any{
+                    "address": strings.TrimSpace(address),
+                    "items": items,
+                    "peer_observed": observed,
+                    "peer_agreement": len(agreed),
+                    "agreement_nodes": names,
+                    "multi_peer_confirmed": true,
+                    "state_trust": "peer-quorum-no-independent-pow",
+                }
+                raw, _ := json.Marshal(out)
+                return string(raw), nil
+            }
+        case <-deadline.C:
+            return "", errors.New("light mode history quorum timed out")
+        }
+    }
+    return "", errors.New("no matching confirmed history from two public peer groups")
+}
+
+// SendMultiLight signs only on the device after three different public /16
+// groups agree on the current chain tip, cumulative work and exact UTXO set.
+// It deliberately does not claim independent PoW, consensus or UTXO proof.
+// A full node must validate and accept the signed transaction.
+func SendMultiLight(knownNodesJSON, walletPath, password, to, amount, tip, work string, height int64) (string, error) {
+    nodes, err := lightStateNetgroups(knownNodesJSON, tip, work, height)
+    if err != nil { return "", err }
+    wallet, err := aq.LoadWallet(walletPath, password)
+    if err != nil { return "", err }
+    defer wallet.Close()
+    if wallet.File.NetworkByte != aq.MainnetNetworkByte {
+        return "", errors.New("wallet is not an AuronQ Mainnet wallet")
+    }
+    amt, err := aq.ParseAmount(strings.TrimSpace(amount))
+    if err != nil { return "", err }
+    address := wallet.Address()
+    type utxoResult struct { node string; items []aq.UTXORecord; key string; ok bool }
+    ch := make(chan utxoResult, len(nodes))
+    for _, observation := range nodes {
+        node := observation.Node
+        go func() {
+            cl := aq.NewClient(node)
+            cl.HTTP = mobileHTTP(8 * time.Second)
+            items, err := cl.UTXOs(address)
+            if err != nil { ch <- utxoResult{}; return }
+            ch <- utxoResult{node: node, items: items, key: utxoFingerprint(items), ok: true}
+        }()
+    }
+    pending := len(nodes)
+    count := 0
+    agreedByHash := make(map[string][]utxoResult)
+    var agreed []utxoResult
+    deadline := time.NewTimer(9 * time.Second)
+    defer deadline.Stop()
+    for pending > 0 {
+        select {
+        case result := <-ch:
+            pending--
+            if !result.ok { continue }
+            count++
+            agreedByHash[result.key] = append(agreedByHash[result.key], result)
+            if len(agreedByHash[result.key]) >= 3 {
+                agreed = agreedByHash[result.key]
+                pending = 0
+            }
+        case <-deadline.C:
+            return "", errors.New("timed out confirming UTXOs across three public network groups")
+        }
+    }
+    if len(agreed) < 3 {
+        return "", errors.New("three independent network groups did not confirm identical UTXOs; refusing to send")
+    }
+    tx, fee, err := wallet.BuildTransaction(agreed[0].items, strings.TrimSpace(to), amt, aq.MainnetNetworkByte)
+    if err != nil { return "", err }
+
+    // Broadcast in parallel so one unavailable endpoint never holds the UI
+    // for repeated sequential 10-second HTTP timeouts.
+    broadcast := make(chan string, len(agreed))
+    for _, o := range agreed {
+        node := o.node
+        go func() {
+            cl := aq.NewClient(node)
+            cl.HTTP = mobileHTTP(8 * time.Second)
+            if _, err := cl.SubmitTx(tx); err != nil { broadcast <- ""; return }
+            broadcast <- node
+        }()
+    }
+    accepted := make([]string, 0, len(agreed))
+    broadcastDeadline := time.NewTimer(9 * time.Second)
+    defer broadcastDeadline.Stop()
+    for i := 0; i < len(agreed); i++ {
+        select {
+        case node := <-broadcast:
+            if node != "" { accepted = append(accepted, node) }
+        case <-broadcastDeadline.C:
+            i = len(agreed)
+        }
+    }
+    if len(accepted) == 0 {
+        return "", errors.New("no full node accepted the locally signed transaction")
+    }
+    sort.Strings(accepted)
+    result := map[string]any{
+        "txid": tx.ID().String(),
+        "fee_atoms": fee,
+        "fee": aq.FormatAmount(fee),
+        "broadcast_attempted": len(agreed),
+        "direct_accepted": len(accepted),
+        "accepted_nodes": accepted,
+        "utxo_peer_observed": count,
+        "utxo_peer_agreement": len(agreed),
+        "utxo_multi_peer_confirmed": true,
+        "state_trust": "peer-quorum-no-independent-pow",
+    }
+    raw, _ := json.Marshal(result)
+    return string(raw), nil
 }
 
 func QuorumBalanceVerified(knownNodesJSON, address string, verifiedTip, verifiedWork string, verifiedHeight int64) (string, error) {
@@ -1475,6 +1798,15 @@ func PeerCandidates(nodeURL string) (string, error) {
 			break
 		}
 	}
-	b, _ := json.Marshal(out)
+	// Do not persist or return a peer merely because another peer advertised it.
+	// Probe candidates concurrently and return only endpoints that themselves
+	// answer as the exact AuronQ Mainnet.
+	obs := observeNodes(out)
+	verified := make([]string, 0, len(obs))
+	for _, o := range obs {
+		verified = append(verified, o.Node)
+	}
+	sort.Strings(verified)
+	b, _ := json.Marshal(verified)
 	return string(b), nil
 }

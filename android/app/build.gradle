@@ -10,8 +10,8 @@ android {
         applicationId 'com.auronq.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 11
-        versionName '0.5.5-alpha-p2p'
+        versionCode 14
+        versionName '0.5.9-alpha'
         manifestPlaceholders = [appLabel: 'AuronQ Mobile']
     }
 
@@ -48,6 +48,36 @@ android {
             versionNameSuffix '-network-test'
             signingConfig signingConfigs.debug
             manifestPlaceholders = [appLabel: 'AuronQ Mobile (Network Test)']
+        }
+
+        // Isolated light-client test build: cannot overwrite funded older wallets.
+        light059 {
+            initWith debug
+            applicationIdSuffix '.light059'
+            versionNameSuffix '-light-quorum'
+            signingConfig signingConfigs.debug
+            manifestPlaceholders = [appLabel: 'AuronQ Mobile 0.5.9 Light']
+        }
+
+        // Fast, observable peer-balance repair with the official brand logo.
+        // Separate application identity protects funded 0.5.6/0.5.7 installs.
+        fast058 {
+            initWith debug
+            applicationIdSuffix '.fast058'
+            versionNameSuffix '-fast-balance'
+            signingConfig signingConfigs.debug
+            manifestPlaceholders = [appLabel: 'AuronQ Mobile 0.5.8']
+        }
+
+        // Official 0.5.7 alpha maintenance candidate. It intentionally installs
+        // side by side so a different CI debug certificate cannot overwrite or
+        // strand an existing funded wallet.
+        runtime057 {
+            initWith debug
+            applicationIdSuffix '.runtime057'
+            versionNameSuffix '-runtime-independence'
+            signingConfig signingConfigs.debug
+            manifestPlaceholders = [appLabel: 'AuronQ Mobile 0.5.7']
         }
     }
 

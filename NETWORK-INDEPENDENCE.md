@@ -16,9 +16,22 @@ Full nodes:
 
 Therefore, once multiple full nodes know one another, the original bootstrap computer is not required for consensus or continued block production.
 
+## Runtime independence requirement
+
+AuronQ applications must not require GitHub to join or continue using Mainnet. GitHub-hosted manifests are optional freshness/distribution helpers only.
+
+- Full Node/Desktop must retain multiple bundled public seed peers and persisted/gossiped peer recovery.
+- Android must retain multiple bundled public peer fallbacks, prefer cached/bundled peers before optional manifests, and persist only independently verified gossip candidates.
+- CLI thin clients and standalone miners must prefer the configured/local node, then locally cached verified peers, then bundled Mainnet seed hints.
+- Thin clients must verify the exact Mainnet Network ID before use, quarantine repeated endpoint failures and fail closed on clear same-height tip conflicts.
+- Once any valid Mainnet peer is reached, peer gossip should provide additional discovery routes.
+- Only an actual reachable full node may advertise itself as a P2P peer; light clients/miners do not pretend to be full nodes.
+- Loss of GitHub must not change Network ID, consensus validation, wallet keys, balances or transaction rules.
+- A fresh-install drill with GitHub-based manifests unavailable is part of the independence acceptance gate.
+
 ## Fresh-install discovery
 
-A computer with no peer history still needs at least one rendezvous path. Current release metadata also ships a reviewed multi-peer seed snapshot, so the CLI is not dependent on a successful GitHub manifest fetch for first contact. AuronQ supports:
+A computer with no peer history still needs at least one rendezvous path. Current source ships a reviewed multi-peer seed snapshot and runtime logic that can use bundled/cached peers before any optional GitHub manifest. AuronQ supports:
 
 1. local persisted peers;
 2. fixed seed peers;
@@ -26,7 +39,7 @@ A computer with no peer history still needs at least one rendezvous path. Curren
 4. HTTPS bootstrap manifests;
 5. peer gossip after first contact.
 
-Bootstrap metadata is discovery-only and excluded from the Network ID. AuronQ now uses two HTTPS manifest layers: a reviewed static fallback from `main` and a supplemental live registry published by the crawler on `automation/peer-registry`. Either can fail without changing consensus.
+Bootstrap metadata is discovery-only and excluded from the Network ID. AuronQ uses two HTTPS manifest layers: a reviewed static fallback from `main` and a supplemental live registry published by the crawler on `automation/peer-registry`. They are optional discovery inputs, not runtime authorities; either can fail without changing consensus.
 
 ## Autonomous registry
 
@@ -62,3 +75,7 @@ The strongest practical test is:
 Only after this passes should the network be described as operationally independent of the original bootstrap machine.
 
 The live network now has multiple reachable public full nodes and the crawler is discovering additional peers through ordinary gossip. The remaining independence test is operational rather than protocol-level: perform a clean-install join and block-relay drill while the original project-operated rendezvous machines are completely offline, and continue improving provider/operator diversity.
+
+## Packaging status — 26 October 2026
+
+The reviewed runtime-independence implementation from PR #187 and PR #189 is included in published Desktop v1.7.14, Android 0.5.8 Alpha and Universal Miner v0.4.9 Alpha. Android 0.5.8 additionally restores fast peer-reported balance display while preserving verified sending and adds the official AuronQ logo. [Official GitHub Releases](https://github.com/promirmir/AuronQ/releases) contain SHA-256 checksums. Older binaries do not update automatically. An independent clean-install/founder-offline continuity drill still remains necessary to establish operational independence.

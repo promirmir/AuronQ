@@ -259,15 +259,47 @@ func TestNormalizeMobileNodeAcceptsOnlySafePublicHTTPOrHTTPS(t *testing.T) {
 	}
 }
 
+func TestFastMobileBalanceRequiresThreePublicNetgroups(t *testing.T) {
+    tests := []struct{ node, group string }{
+        {"http://149.202.91.156:18444", "149.202"},
+        {"http://149.202.99.1:18444", "149.202"},
+        {"http://15.235.225.214:18444", "15.235"},
+        {"http://164.132.169.5:18444", "164.132"},
+        {"http://127.0.0.1:18444", ""},
+        {"http://10.0.0.5:18444", ""},
+        {"https://example.com", ""},
+    }
+    for _, tc := range tests {
+        if got := mobileNetgroupKey(tc.node); got != tc.group {
+            t.Errorf("mobileNetgroupKey(%q) = %q; want %q", tc.node, got, tc.group)
+        }
+    }
+    two := []mobileNodeObservation{
+        {Node: "http://149.202.91.156:18444"},
+        {Node: "http://149.202.99.1:18444"},
+        {Node: "http://15.235.225.214:18444"},
+    }
+    if hasThreeObservedNetgroups(two) {
+        t.Fatal("multiple IPs in the same /16 cannot satisfy 3-netgroup requirement")
+    }
+    three := append(two, mobileNodeObservation{Node: "http://164.132.169.5:18444"})
+    if !hasThreeObservedNetgroups(three) {
+        t.Fatal("three distinct public /16 network groups should be sufficient")
+    }
+}
+
 func TestBundledMobilePeersIncludeIndependentPublicIPv4Fallbacks(t *testing.T) {
 	publicHTTP := 0
 	for _, p := range bundledBootstrapPeers {
+		if strings.Contains(p, "github.com") || strings.Contains(p, "githubusercontent.com") {
+			t.Fatalf("GitHub must not be a bundled runtime peer dependency: %q", p)
+		}
 		if strings.HasPrefix(p, "http://") && normalizeMobileNode(p) != "" {
 			publicHTTP++
 		}
 	}
-	if publicHTTP < 3 {
-		t.Fatalf("expected at least three public IPv4 fallback peers, got %d: %v", publicHTTP, bundledBootstrapPeers)
+	if publicHTTP < 6 {
+		t.Fatalf("expected at least six public IPv4 fallback peers independent of GitHub, got %d: %v", publicHTTP, bundledBootstrapPeers)
 	}
 }
 
@@ -307,5 +339,62 @@ func TestHeaderSyncProgressFreshCacheAndPersistedHeight(t *testing.T) {
     }
     if _, err := os.Stat(path); err != nil {
         t.Fatalf("progress read unexpectedly removed the cache: %v", err)
+    }
+}
+
+
+func TestDistinctLightNetgroupsFiltersPrivateHostsAndSameRange(t *testing.T) {
+    input := []mobileNodeObservation{
+        {Node: "http://149.202.99.1:18444"},
+        {Node: "http://149.202.91.156:18444"},
+        {Node: "http://15.235.225.214:18444"},
+        {Node: "http://164.132.169.5:18444"},
+        {Node: "http://10.0.0.1:18444"},
+        {Node: "https://node.example.com"},
+        {Node: "http://127.0.0.1:18444"},
+    }
+    selected := distinctLightNetgroups(input)
+    if len(selected) != 3 {
+        t.Fatalf("expected exactly three public netgroups, got %+v", selected)
+    }
+    if selected[0].Node != "http://149.202.91.156:18444" {
+        t.Fatalf("nondeterministic or incorrect representative: %+v", selected)
+    }
+    if !hasThreeObservedNetgroups(selected) {
+        t.Fatal("selected light peers do not represent three public groups")
+    }
+}
+
+func TestDistinctLightNetgroupsDoesNotCountThreeIPsAsThreeOperators(t *testing.T) {
+    selected := distinctLightNetgroups([]mobileNodeObservation{
+        {Node: "http://149.202.1.1:18444"},
+        {Node: "http://149.202.2.2:18444"},
+        {Node: "http://15.235.3.3:18444"},
+    })
+    if len(selected) != 2 || hasThreeObservedNetgroups(selected) {
+        t.Fatalf("a single /16 must count only once: %+v", selected)
+    }
+}
+
+func TestDistinctLightNetgroupsOrderIndependent(t *testing.T) {
+    original := []mobileNodeObservation{
+        {Node: "http://149.202.99.1:18444"},
+        {Node: "http://15.235.225.214:18444"},
+        {Node: "http://149.202.91.156:18444"},
+        {Node: "http://164.132.169.5:18444"},
+    }
+    forward := distinctLightNetgroups(original)
+    reversed := append([]mobileNodeObservation(nil), original...)
+    for i, j := 0, len(reversed)-1; i < j; i, j = i+1, j-1 {
+        reversed[i], reversed[j] = reversed[j], reversed[i]
+    }
+    backward := distinctLightNetgroups(reversed)
+    if len(forward) != len(backward) {
+        t.Fatalf("order changed the number of netgroups: %+v / %+v", forward, backward)
+    }
+    for i := range forward {
+        if forward[i].Node != backward[i].Node {
+            t.Fatalf("selection depends on peer return order: %+v / %+v", forward, backward)
+        }
     }
 }

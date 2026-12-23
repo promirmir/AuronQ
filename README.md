@@ -6,6 +6,8 @@
 
 **Open-source Proof-of-Work cryptocurrency · Public Mainnet · MIT License**
 
+**AuronQ Observer Pro 0.3.0 — Android network monitor (PL/EN):** [Download APK](https://raw.githubusercontent.com/promirmir/AuronQ/main/apps/AuronQ-Observer-0.3.0.apk). Experimental read-only monitor with local AQM64 checks and network analytics; not a full consensus-validating node.
+
 ## Exchange listings & independent integration
 
 
@@ -15,17 +17,17 @@
 - **Asset:** AuronQ (**AURQ**) — native coin of an independent, public Proof-of-Work Layer-1 network (not an ERC-20 token).
 - **Integration permission:** No prior approval or exclusive agreement is required from the AuronQ project.
 - **Integration resources:** [Exchange policy](EXCHANGE-INTEGRATION.md) · [Exchange operator runbook](EXCHANGE-OPERATOR-RUNBOOK.md) · [Machine-readable JSON](auronq-project.json) · [Mainnet identifiers](MAINNET.md) · [Protocol](PROTOCOL.md) · [Releases](https://github.com/promirmir/AuronQ/releases).
-- **Important limitations:** No independent professional security audit has been completed. Listing decisions require the exchange's own compliance review, node integration, deposit/withdrawal and reorganization testing. No listing, approval or future market value is promised.
+- **Integration requirements:** Exchange operators must independently test deposits, withdrawals and chain reorganizations, and carry out their own legal and operational review. No listing, approval or future market value is promised. The AuronQ security audit remains required.
 
-[Documentation index](docs/README.md) · [Project status](PROJECT-STATUS.md) · [Project website](https://promirmir.github.io/AuronQ/) · [Discord community](https://discord.gg/rmmNY9RhA) · [Downloads](https://github.com/promirmir/AuronQ/releases) · [Roadmap](ROADMAP.md) · [Whitepaper](WHITEPAPER.md) · [Protocol](PROTOCOL.md) · [Report a problem](https://github.com/promirmir/AuronQ/issues)
+[Linux Desktop — instalacja przez dwuklik](README-LINUX.md) · [Documentation index](docs/README.md) · [Project status](PROJECT-STATUS.md) · [Project website](https://promirmir.github.io/AuronQ/) · [Discord community](https://discord.gg/rmmNY9RhA) · [Downloads](https://github.com/promirmir/AuronQ/releases) · [Roadmap](ROADMAP.md) · [Whitepaper](WHITEPAPER.md) · [Protocol](PROTOCOL.md) · [Report a problem](https://github.com/promirmir/AuronQ/issues)
 
-**Official current Android wallet — password confirmation:** **[AuronQ Mobile 0.5.6 Alpha — Password Confirmed (APK)](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.6-alpha-password-confirmed/AuronQ-Mobile-0.5.6-Alpha-Password-Confirmed.apk)** · [Release notes and checksum](https://github.com/promirmir/AuronQ/releases/tag/android-v0.5.6-alpha-password-confirmed) · [Installation guide](android/README.md). This Android alpha retains the released 0.5.6 Fast Sync code and requires two matching password entries before creating a wallet. This is the **current official AuronQ Android release** (still experimental Alpha), replacing the older 0.5.6 Fast Sync build as the recommended download. Because the published APK has a different Android application ID, Android installs it as a **separate app**, not as an in-place update. It cannot access the older app's wallet files; users must securely back up and verify recovery before migrating. Experimental and not independently audited; do not uninstall an existing funded wallet to switch versions.
+**Current Android wallet:** [AuronQ Mobile 0.5.9 Alpha — Light Quorum / Fast Start (APK)](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.9-alpha-light-quorum/AuronQ-Mobile-0.5.9-Alpha-Light.apk) · [Installation and compatibility](android/README.md). Light-mode state depends on peer reports; it does not independently validate AQM64/UTXO. The APK installs beside older Android wallets and cannot automatically import their local data.
 
-**Project state — maintenance/freeze:** the Mainnet consensus and existing desktop v1.7.13 are held unchanged; no new features or node rollouts are scheduled. Security/availability fixes still require review and testing. [Release/freeze decision](PROJECT-FREEZE.md).
+**Project state — stabilization / maintenance:** Mainnet consensus remains frozen for ordinary releases, while reviewed non-consensus security, availability and independence fixes may continue. On 26 October 2026, protected `main` added GitHub-independent peer discovery plus verified node failover for full nodes, Android, CLI clients and the Universal Miner without changing genesis, Network ID, AQM64, difficulty, monetary policy or validity rules. [Release/freeze decision](PROJECT-FREEZE.md) · [Network independence](NETWORK-INDEPENDENCE.md).
 
-AuronQ is a public UTXO Layer-1 network written in Go. Full nodes independently validate transactions and blocks using AQM64 Proof of Work and ML-DSA-87 transaction signatures. **Mainnet is live, but the project remains experimental and in stabilization.**
+AuronQ is a public UTXO Layer-1 network written in Go. Full nodes independently validate transactions and blocks using AQM64 Proof of Work and ML-DSA-87 transaction signatures. **The public Mainnet is live and in maintenance/stabilization.**
 
-> **Security notice:** The complete consensus, wallet, peer-to-peer and cryptographic implementations have not received an independent professional security audit. Do not store substantial value or treat this software as mature financial infrastructure.
+> **Audit status:** AuronQ requires an independent security audit. [Security policy](SECURITY.md).
 
 ## Independent AuronQ ecosystem — pools and tracking
 
@@ -41,24 +43,26 @@ Third-party hashrate, worker counts and pool-share estimates may be stale or inc
 
 ## Downloads
 
-These are **published builds**, not claims of defect-free or production-ready operation. Each download points to a specific GitHub Release. **Release references verified 14 October 2026.** Historical ANN posts and third-party aggregators may cite older versions; use this table and [GitHub Releases](https://github.com/promirmir/AuronQ/releases) for current downloads, and [Mainnet identifiers](MAINNET.md) to verify network identity.
+Official published builds, with links pinned to specific releases. **File names and checksums verified against GitHub Releases on 27 October 2026.** [Windows setup](README-WINDOWS.md) · [Linux installation](README-LINUX.md) · [Android installation](android/README.md).
+
+> **Current releases:** Desktop v1.7.14 (Windows), Linux graphical Desktop `.deb` v1.7.14.1, Android v0.5.9 Alpha and Universal Miner v0.4.9 Alpha. Android light balances are peer-reported rather than independently verified on-device.
 
 | Software | Published release | Download and details |
 | --- | --- | --- |
-| **Desktop / Full Node** | v1.7.13 · Mainnet | [Windows x64](https://github.com/promirmir/AuronQ/releases/download/v1.7.13/AuronQ-1.7.13-Windows-x64.zip) · [Linux amd64](https://github.com/promirmir/AuronQ/releases/download/v1.7.13/AuronQ-1.7.13-Linux-amd64.tar.gz) · [Release notes](https://github.com/promirmir/AuronQ/releases/tag/v1.7.13) |
-| **AuronQ Mobile** | v0.5.6 Alpha · Fast Sync + password confirmation · Android arm64 | **[Download APK](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.6-alpha-password-confirmed/AuronQ-Mobile-0.5.6-Alpha-Password-Confirmed.apk)** · [Release](https://github.com/promirmir/AuronQ/releases/tag/android-v0.5.6-alpha-password-confirmed) |
-| **Universal Miner** | v0.4.8 Alpha · Windows x64 | [Windows GUI / GPU](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.8-alpha/AuronQ-Miner-v0.4.8-alpha-Windows-x64-GUI-GPU.zip) · [Release notes and checksum](https://github.com/promirmir/AuronQ/releases/tag/miner-v0.4.8-alpha) |
-| **Universal Miner — Linux x64** | v0.4.8 Alpha · CPU/OpenCL | **[Download Linux tar.gz](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.8-alpha/AuronQ-Miner-v0.4.8-alpha-Linux-amd64.tar.gz)** · [Release and checksums](https://github.com/promirmir/AuronQ/releases/tag/miner-v0.4.8-alpha) |
+| **Desktop / Full Node** | v1.7.14 · Mainnet | [Windows x64 ZIP](https://github.com/promirmir/AuronQ/releases/download/v1.7.14/AuronQ-1.7.14-Windows-x64.zip) · **[Linux graphical Desktop .deb (double-click to install)](https://github.com/promirmir/AuronQ/releases/download/linux-desktop-v1.7.14.1/AuronQ-Desktop-1.7.14-1-Linux-amd64.deb)** · [Linux CLI only](https://github.com/promirmir/AuronQ/releases/download/v1.7.14/AuronQ-1.7.14-Linux-amd64.tar.gz) · [Linux guide](README-LINUX.md) |
+| **AuronQ Mobile** | v0.5.9 Alpha · Light Quorum / Fast Start · Android arm64 | **[Download APK](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.9-alpha-light-quorum/AuronQ-Mobile-0.5.9-Alpha-Light.apk)** · [Release](https://github.com/promirmir/AuronQ/releases/tag/android-v0.5.9-alpha-light-quorum) |
+| **Universal Miner** | v0.4.9 Alpha · Windows x64 | [Windows GUI / GPU](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.9-alpha/AuronQ-Miner-v0.4.9-alpha-Windows-x64-GUI-GPU.zip) · [Release notes and checksums](https://github.com/promirmir/AuronQ/releases/tag/miner-v0.4.9-alpha) |
+| **Universal Miner — Linux x64** | v0.4.9 Alpha · GPU / CPU | **[Download Linux tar.gz](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.9-alpha/AuronQ-Miner-v0.4.9-alpha-Linux-x64-GPU.tar.gz)** · [Release and checksums](https://github.com/promirmir/AuronQ/releases/tag/miner-v0.4.9-alpha) |
 
-**The Linux 0.4.8 package** is published in GitHub Releases; GPU performance and CUDA compatibility on physical Linux devices are not yet independently validated.
+**The Linux 0.4.9 GPU package** is published in GitHub Releases; CUDA/OpenCL compatibility and performance on physical Linux devices still require independent testing.
 
-**Official Android release — verification and compatibility:** the current Android 0.5.6 Alpha with password confirmation is a light wallet, not a full validating node. Its fast synchronization and peer-assisted account information must not be presented as proof of full historical consensus validation. The published APK has SHA-256 `09b8ece07746f7e0390aba812c2382f96d1df317c782793a538f0811fea0ebb5` and package `com.auronq.mobile.quick2stagev2.passwordcheck`. It uses a CI debug signing certificate, so this is a **side-by-side installation, not an in-place upgrade** from original 0.5.6. Experimental checkpoint history is in [checkpoint design notes](docs/DECENTRALIZED-CHECKPOINTS.md). **Do not uninstall an existing funded wallet or clear application data to force an update.** Back up and verify wallet recovery material first.
+**Android 0.5.9 compatibility:** the app compares reports from three public IPv4 /16 peer groups rather than independently verifying AQM64 PoW or complete UTXOs. The separate package `com.auronq.mobile.light059` does not migrate older wallet data automatically. APK SHA-256: `4ce9f59f07fa7544e4edb66cac0c3158c80a12808b75f820dbfc20cf54b9915f`. [Android install guide](android/README.md).
 
-The Android wallet is a **light client, not a full validating node**. Initial verification can take time; instant payments or synchronization cannot be guaranteed. Miner GPU/CPU support and operating temperatures vary by machine. Alpha builds remain unverified for long-term reliability.
+The Android wallet is a **peer-quorum light client, not a full validating node**. Balance and transaction availability depend on peer agreement. Keep your previous wallet and recovery backups intact.
 
 ## Getting started
 
-1. **Desktop node:** download, extract the complete archive, and follow [Start here](START-HERE.md) or the [Windows guide](README-WINDOWS.md). Full nodes validate the chain themselves.
+1. **Desktop node:** on Windows, download and extract ZIP then launch `START-AURONQ.cmd` ([Windows guide](README-WINDOWS.md)); on Ubuntu/Mint/Debian, install the **Linux Desktop .deb by double-clicking** and launch AuronQ from the applications menu ([Linux guide](README-LINUX.md)). Both use the same graphical Desktop application and locally validating full node.
 2. **Android wallet:** read the [Android guide](android/README.md), compare the APK checksum and securely back up wallet recovery material before changes or transactions.
 3. **Mining (optional):** follow the [Universal Miner guide](UNIVERSAL-MINER-GUIDE.md) and [hardware guidance](HARDWARE-SUPPORT.md). Solo mining uses a local full node; pool mining uses a third-party service.
 
@@ -75,7 +79,7 @@ The Android wallet is a **light client, not a full validating node**. Initial ve
 
 **Canonical network identity and consensus rules:** [Mainnet](MAINNET.md) · [Protocol](PROTOCOL.md) · [AQM64](AQM64.md). Live peer counts, block height and estimated hashrate are deliberately not hardcoded here: they change and must be obtained from a validating node.
 
-Bootstrap servers are discovery hints, not consensus authorities. Network operation without the original project machines is a goal **still requiring an independent offline-bootstrap drill**, not a proven guarantee. See [Network independence](NETWORK-INDEPENDENCE.md), [Decentralization](DECENTRALIZATION.md) and [Stabilization](STABILIZATION.md).
+Bootstrap servers are discovery hints, not consensus authorities. Current source code can discover, verify, persist and gossip peers without requiring GitHub at runtime, and thin clients/miners can fail over across verified Mainnet nodes. The stronger claim that the network is operationally independent of the original project machines **still requires a witnessed clean-install/offline-bootstrap and block-relay drill** with those machines unavailable. See [Network independence](NETWORK-INDEPENDENCE.md), [Decentralization](DECENTRALIZATION.md) and [Stabilization](STABILIZATION.md).
 
 **Stability before features:** consensus-critical parameters (genesis, Network ID, AQM64, difficulty, monetary rules and transaction/block validation) must not be changed in an ordinary maintenance release. See the [Mainnet change policy](MAINNET-CHANGE-POLICY.md).
 
@@ -101,7 +105,7 @@ Permissionless independent integrations are welcome: [Pool integration](POOL-INT
 | Subject | References |
 | --- | --- |
 | Overview | [Whitepaper](WHITEPAPER.md) · [FAQ](FAQ.md) · [Roadmap](ROADMAP.md) |
-| Installation | [Start here](START-HERE.md) · [Windows](README-WINDOWS.md) · [Android](android/README.md) · [Miner](UNIVERSAL-MINER-GUIDE.md) · [GPU guide](GPU-MINER-GUIDE.md) |
+| Installation | [Start here](START-HERE.md) · [Windows](README-WINDOWS.md) · [Linux Desktop](README-LINUX.md) · [Android](android/README.md) · [Miner](UNIVERSAL-MINER-GUIDE.md) · [GPU guide](GPU-MINER-GUIDE.md) |
 | Network | [Mainnet](MAINNET.md) · [Protocol](PROTOCOL.md) · [Network independence](NETWORK-INDEPENDENCE.md) |
 | Independent operation | [Operator handoff & acceptance tests](docs/INDEPENDENT-OPERATION.md) · [Documentation directory](docs/README.md) |
 | Safety and maintenance | [Security](SECURITY.md) · [Threat model](THREAT-MODEL.md) · [Test matrix](TEST-MATRIX.md) · [Stabilization](STABILIZATION.md) |

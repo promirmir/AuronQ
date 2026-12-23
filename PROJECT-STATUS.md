@@ -1,8 +1,8 @@
 # AuronQ — canonical project status and preservation
 
-**Updated: 14 October 2026 (release and support-case reconciliation).** This is the navigation and release-integrity reference for the **existing public Mainnet**. The protocol and historical chain are not being reset or migrated.
+**Updated: 27 October 2026 (release/download documentation reconciliation).** This document covers the existing public Mainnet. The protocol and blockchain history are unchanged.
 
-> **Status: Mainnet live, protocol change freeze in effect, stabilization incomplete.** No claim of a finished professional security audit, fully independent bootstrap, risk-free custody, or permanent immutability of GitHub account settings is made.
+**Status:** Public Mainnet live, protocol changes frozen for ordinary maintenance. **AuronQ requires an independent security audit.** Independent founder-offline bootstrap tests are still outstanding.
 
 ## 1. One source of truth for each subject
 
@@ -18,7 +18,7 @@
 | Operator handoff and founder-free acceptance | [Independent operation checklist](docs/INDEPENDENT-OPERATION.md) |
 | Browse all project documentation | [Categorized documentation index](docs/README.md) |
 | Security limitations and private reports | [SECURITY.md](SECURITY.md) |
-| Current software / installation guidance | [README.md](README.md); [GitHub Releases](https://github.com/promirmir/AuronQ/releases) |
+| Current software / installation guidance | [README.md](README.md); [Linux Desktop — click to install](README-LINUX.md); [GitHub Releases](https://github.com/promirmir/AuronQ/releases) |
 | Independent exchange technical integration | [EXCHANGE-INTEGRATION.md](EXCHANGE-INTEGRATION.md); [EXCHANGE-OPERATOR-RUNBOOK.md](EXCHANGE-OPERATOR-RUNBOOK.md) |
 | Project-originated exchange correspondence | [LISTING-STATUS.md](LISTING-STATUS.md) (historic dated operational decision only) |
 | Old versions and historical notes | [CHANGELOG.md](CHANGELOG.md); [docs/archive/](docs/archive/) |
@@ -37,21 +37,34 @@ Neither a GitHub administrator nor an explorer can unilaterally rewrite blocks a
 
 ## 3. Public release artifacts — identity and verification
 
-These are the **published** files identified on GitHub as of this document's date, not certified secure production releases. Verify downloaded bytes locally and verify the release page before use.
+These published files and SHA-256 digests were verified against GitHub Release metadata on 27 October 2026.
 
 | Component | Canonical release | Asset SHA-256 (hex) |
 | --- | --- | --- |
-| Desktop/full node v1.7.13 Windows x64 | [AuronQ-1.7.13-Windows-x64.zip](https://github.com/promirmir/AuronQ/releases/download/v1.7.13/AuronQ-1.7.13-Windows-x64.zip) | `7a7ce3d0b31b290bb6a3e43ab357ec6977ee4e7098a7d950594eda6cb64b2ba1` |
-| Desktop/full node v1.7.13 Linux amd64 | [AuronQ-1.7.13-Linux-amd64.tar.gz](https://github.com/promirmir/AuronQ/releases/download/v1.7.13/AuronQ-1.7.13-Linux-amd64.tar.gz) | `2bdd1ffa72ca99c7395a146d21943e4aedcabe24cde123b5af8ff3c6c640ecb6` |
-| Official Android 0.5.6 Alpha, password confirmation | [AuronQ-Mobile-0.5.6-Alpha-Password-Confirmed.apk](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.6-alpha-password-confirmed/AuronQ-Mobile-0.5.6-Alpha-Password-Confirmed.apk) | `09b8ece07746f7e0390aba812c2382f96d1df317c782793a538f0811fea0ebb5` |
-| Miner v0.4.8 Alpha Windows x64 | [AuronQ-Miner-v0.4.8-alpha-Windows-x64-GUI-GPU.zip](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.8-alpha/AuronQ-Miner-v0.4.8-alpha-Windows-x64-GUI-GPU.zip) | `ad8a9aa75d734b5bf7ecbe5f3595896f2db4b17c8196395940c3a0dcfea711ee` |
-| Miner v0.4.8 Alpha Linux amd64 | [AuronQ-Miner-v0.4.8-alpha-Linux-amd64.tar.gz](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.8-alpha/AuronQ-Miner-v0.4.8-alpha-Linux-amd64.tar.gz) | `ccea8334c6705f8350a267a1b6f84a24284f3fb9db51e7c1794b96e7bb86cd48` |
+| Desktop/full node v1.7.14 Windows x64 | [AuronQ-1.7.14-Windows-x64.zip](https://github.com/promirmir/AuronQ/releases/download/v1.7.14/AuronQ-1.7.14-Windows-x64.zip) | `5e6c3537286aefa5a59d9074e6ad810bd903ad755d238c8d98224356c3455a97` |
+| Desktop/full node v1.7.14 Linux amd64 (CLI only) | [AuronQ-1.7.14-Linux-amd64.tar.gz](https://github.com/promirmir/AuronQ/releases/download/v1.7.14/AuronQ-1.7.14-Linux-amd64.tar.gz) | `a86a0f7f9814de1fe2a0c85fd5d30e7bc8882e2f579b93e59acfa2e9cb6a160f` |
+| **Linux graphical Desktop .deb v1.7.14.1** | [Download .deb](https://github.com/promirmir/AuronQ/releases/download/linux-desktop-v1.7.14.1/AuronQ-Desktop-1.7.14-1-Linux-amd64.deb) · [Installation](README-LINUX.md) | `79f2859dc1ced75beb321b98bc9ed1edd0e5ab0c18a07be2c0d8ddd7ea90d73a` |
+| Android 0.5.9 Alpha — Light Quorum | [AuronQ-Mobile-0.5.9-Alpha-Light.apk](https://github.com/promirmir/AuronQ/releases/download/android-v0.5.9-alpha-light-quorum/AuronQ-Mobile-0.5.9-Alpha-Light.apk) · [Installation](android/README.md) | `4ce9f59f07fa7544e4edb66cac0c3158c80a12808b75f820dbfc20cf54b9915f` |
+| Miner v0.4.9 Alpha Windows GUI/GPU x64 | [AuronQ-Miner-v0.4.9-alpha-Windows-x64-GUI-GPU.zip](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.9-alpha/AuronQ-Miner-v0.4.9-alpha-Windows-x64-GUI-GPU.zip) | `2ba02cb17c56359f54da28fb52474e36a90465a30f82c00e5d34c7154f219547` |
+| Miner v0.4.9 Alpha Linux GPU x64 | [AuronQ-Miner-v0.4.9-alpha-Linux-x64-GPU.tar.gz](https://github.com/promirmir/AuronQ/releases/download/miner-v0.4.9-alpha/AuronQ-Miner-v0.4.9-alpha-Linux-x64-GPU.tar.gz) | `4939ac1e444c12628f816cd8deb1324ccf01fd7b28204dc65d66b144d096f2ee` |
 
-The Android password-confirmation APK has a **different application ID** (`com.auronq.mobile.quick2stagev2.passwordcheck`) and a CI debug signing certificate. It **cannot perform an in-place upgrade** from the former Android 0.5.6 installation. Never uninstall a funded wallet without verified recovery material. The Android light wallet is not a fully validating node.
+Android 0.5.9 uses separately installed CI debug-signed package `com.auronq.mobile.light059`. It does not automatically migrate wallet data from 0.5.6/0.5.7/0.5.8. The light balance and UTXO view rely on peer-group agreement, not independent on-phone AQM64 validation. Preserve previous wallets and backups.
 
-**Release-immutability gap as of 12 October 2026:** GitHub reports `immutable: false` for the listed existing releases. SHA-256 checksums identify the bytes observed at publication but do not prevent their replacement at the same URL. Immutable Releases can be enabled for **future** releases in repository settings, but that toggle is **not retroactive**. Historic released binaries should also be copied to independent archival storage with digests and provenance. Do not reissue new, untested binaries solely to get an immutable badge.
+### Runtime-independence changes shipped in the current binaries
 
-**Read-only integrity monitoring:** [Pinned GitHub Release asset and tag baseline](.github/release-integrity-baseline.json) is checked by [Release integrity watch](.github/workflows/release-integrity-watch.yml) with [the verifier](scripts/verify_release_integrity.py). Every scheduled/manual run re-downloads the listed official assets and hashes the actual bytes against the reviewed baseline; PR runs compare tags/metadata and execute tampering regression tests. Changes are **detected, not prevented**: repository administrators can change release settings, and this check is not a substitute for immutable-release protection, independent signatures, outside-GitHub archiving or an independent audit.
+As of 27 October 2026, network-independence maintenance from PRs #187/#189 is included in Desktop v1.7.14, Android v0.5.9 Alpha and Miner v0.4.9 Alpha. Linux Desktop `.deb` v1.7.14.1 packages the same graphical Desktop source/UI as Windows (PR #202). No Mainnet consensus changes:
+
+- full-node/Desktop discovery separates candidates from callback-verified public peers and persists/gossips only verified peers;
+- Android prefers cached/bundled Mainnet peers before optional GitHub manifests and verifies gossip candidates before persistence;
+- CLI thin clients and standalone/miner workers can fail over across locally cached and bundled Mainnet endpoints after exact Network ID verification;
+- repeated endpoint failures are locally quarantined, and clear same-height conflicting tips fail closed;
+- the Universal Miner multi-GPU path propagates the same network/failover settings to child workers.
+
+Linux Desktop `.deb` packaging, Go build/test, frozen-Mainnet source checks and its release publication completed successfully in GitHub Actions. A physical Linux desktop installation and GUI click-to-start test have not been independently performed. Automated CI does not replace an independent security audit.
+
+**Release-immutability gap (verified 26 October 2026):** The 1.7.14, Android 0.5.7 and Miner 0.4.9 GitHub Releases reported `immutable: false` during checks; do not assume the new 0.5.8 release is immutable either without verifying GitHub settings. Published SHA-256 identifies observed bytes but does not prohibit replacement at the same URL. Independent off-GitHub archives and signing/provenance controls remain desirable. Do not reissue untested binaries to change release settings.
+
+**Read-only release integrity monitoring:** [The pinned baseline](.github/release-integrity-baseline.json), [integrity watch](.github/workflows/release-integrity-watch.yml) and [verifier](scripts/verify_release_integrity.py) cover seven verified published release tags: historical Desktop 1.7.13, Android 0.5.6, Miner 0.4.8, and current Windows Desktop 1.7.14, Linux graphical Desktop 1.7.14.1, Android 0.5.9, Miner 0.4.9. On PRs the monitor verifies metadata and test fixtures; scheduled/main runs additionally hash published asset bytes. This detects changes but does not make existing releases immutable.
 
 ## 4. Repository controls — verified and remaining
 

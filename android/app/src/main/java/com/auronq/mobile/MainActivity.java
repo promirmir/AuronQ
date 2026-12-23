@@ -21,6 +21,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,6 +36,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URI;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.LinkedHashSet;
@@ -65,6 +67,16 @@ public class MainActivity extends Activity {
     // operations or block the quick (unverified) network status preview.
     private final ExecutorService networkPreviewExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService headerVerificationExecutor = Executors.newSingleThreadExecutor();
+    // Separate fast, peer-reported account view; never authorizes transactions.
+    private final ExecutorService fastBalanceExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService lightHistoryExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean lightHistoryBusy = new AtomicBoolean(false);
+    private final AtomicBoolean fastBalanceBusy = new AtomicBoolean(false);
+    private JSONObject latestQuickSnapshot;
+    private String lastFastBalanceKey = "";
+    private long walletGeneration = 0;
+    private boolean verifiedBalanceDisplayed = false;
+    private long startedAtMillis = SystemClock.elapsedRealtime();
     // Peer checkpoint signatures are diagnostic hints only. Never mix this
     // task with AQM64 validation, wallet keys or verified spending.
     private final ExecutorService peerCheckpointExecutor = Executors.newSingleThreadExecutor();
@@ -115,7 +127,9 @@ public class MainActivity extends Activity {
 
     private TextView walletAddressText;
     private TextView walletBalance;
+    private TextView walletTrustStatus;
     private EditText passwordInput;
+    private EditText confirmPasswordInput;
     private Button backupButton;
     private Button copyButton;
     private Button sendShortcutButton;
@@ -206,10 +220,10 @@ public class MainActivity extends Activity {
         top.setPadding(dp(18), dp(12), dp(18), dp(12));
         top.setBackgroundColor(Color.rgb(9, 14, 22));
 
-        TextView mark = text("A", 18, true);
-        mark.setTextColor(Color.rgb(7, 16, 23));
-        mark.setGravity(Gravity.CENTER);
-        mark.setBackground(roundGradient(ACCENT, BLUE, 13));
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_auronq);
+        mark.setContentDescription("AuronQ");
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
         top.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
 
         LinearLayout brand = new LinearLayout(this);
@@ -277,7 +291,7 @@ public class MainActivity extends Activity {
         root.addView(sub, mt(5));
 
         LinearLayout stats1 = row();
-        dashBalance = statCard(stats1, tr("SALDO", "BALANCE"), "0.00000000", "AURQ");
+        dashBalance = statCard(stats1, tr("SALDO", "BALANCE"), "—", "AURQ");
         dashHeight = statCard(stats1, tr("WYSOKOŚĆ", "HEIGHT"), "—", tr("łańcuch", "chain"));
         root.addView(stats1, mt(20));
 
@@ -328,6 +342,10 @@ public class MainActivity extends Activity {
         balanceCard.addView(section(tr("SALDO DOSTĘPNE", "SPENDABLE BALANCE")));
         walletBalance = text("— AURQ", 29, true);
         balanceCard.addView(walletBalance, mt(8));
+        walletTrustStatus = text(tr("Oczekiwanie na saldo z węzłów…",
+                "Waiting for peer-reported balance…"), 11, false);
+        walletTrustStatus.setTextColor(BLUE);
+        balanceCard.addView(walletTrustStatus, mt(8));
         root.addView(balanceCard, mt(18));
 
         LinearLayout addressCard = card();
@@ -341,6 +359,11 @@ public class MainActivity extends Activity {
         passwordInput = input(tr("Hasło portfela (min. 12 znaków)", "Wallet password (min. 12 characters)"));
         passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(passwordInput, mt(14));
+
+        // Repeat exactly: case, Unicode and spaces are significant.
+        confirmPasswordInput = input(tr("Powtórz hasło portfela", "Repeat wallet password"));
+        confirmPasswordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(confirmPasswordInput, mt(8));
 
         LinearLayout r1 = row();
         Button createButton = primaryButton(tr("Utwórz", "Create"));
@@ -428,8 +451,8 @@ public class MainActivity extends Activity {
         root.addView(sendResult, mt(14));
 
         TextView security = text(tr(
-                "Przed wysłaniem sprawdź cały adres i kwotę. AuronQ Mobile nie wysyła hasła ani klucza prywatnego do publicznego noda.",
-                "Before sending, verify the full address and amount. AuronQ Mobile never sends your password or private key to a public node."), 12, false);
+                "Klucze i hasło pozostają w telefonie. Tryb lekki wymaga zgodnych UTXO z trzech grup węzłów, ale nie sprawdza samodzielnie całego PoW ani reguł konsensusu.",
+                "Keys and password stay on the phone. Light mode requires matching UTXOs from three network groups but does not independently validate all PoW or consensus rules."), 12, false);
         security.setTextColor(MUTED);
         root.addView(security, mt(16));
 
@@ -450,8 +473,8 @@ public class MainActivity extends Activity {
         root.addView(netStatus, mt(16));
 
         TextView firstSyncNote = text(tr(
-                "Każdy pełny node może sam tworzyć podpisane checkpointy P2P co 256 bloków, bez GitHuba i bez Twoich kluczy. Podpisy peerów są jedynie wskazówkami. Portfel nie ufa im automatycznie: nadal sam sprawdza AQM64 od lokalnego zweryfikowanego punktu kontrolnego.",
-                "Each validating full node can self-sign P2P checkpoint hints every 256 blocks, without GitHub or user keys. Peer signatures are advisory only. The wallet does NOT silently trust them and continues validating AQM64 after its local release checkpoint."), 11, false);
+                "Tryb lekki: telefon porównuje Network ID, wysokość, tip i pracę łańcucha w osobnych grupach węzłów. Nie pobiera checkpointów ani nie oblicza tysięcy AQM64. To nie zastępuje pełnej niezależnej walidacji.",
+                "Light mode: the phone compares Network ID, height, tip and reported chain work across different peer groups. It downloads no checkpoints and does not replay thousands of AQM64 hashes. This is not independent full validation."), 11, false);
         firstSyncNote.setTextColor(MUTED);
         root.addView(firstSyncNote, mt(8));
 
@@ -472,8 +495,6 @@ public class MainActivity extends Activity {
         netTip = kv(details, "Tip", "—");
         netWork = kv(details, "Chain work", "—");
         netObserved = kv(details, tr("Ostatni odczyt", "Last update"), "—");
-        netCheckpointPeers = kv(details, tr("Podpisane checkpointy P2P (wskazówki)", "P2P signed checkpoint hints"),
-                tr("Sprawdzanie niezależnych źródeł…", "Checking independent sources…"));
         root.addView(details, mt(16));
 
         LinearLayout live = card();
@@ -491,8 +512,8 @@ public class MainActivity extends Activity {
         root.addView(refresh, mt(14));
 
         TextView model = text(tr(
-                "AuronQ Mobile jest klientem weryfikującym nagłówki, nie pełnym nodem. Klucze pozostają lokalnie. Telefon zaczyna od zaufanego punktu kontrolnego z wydania (blok 1284) i sam sprawdza następne nagłówki AQM64, difficulty, ciągłość hashy i reguły czasu; porównuje peery i rozgłasza lokalnie podpisane transakcje. Pełna walidacja transakcji i UTXO nadal należy do full nodów.",
-                "AuronQ Mobile is a header-verifying light client, not a full node. Keys remain local. The phone starts from the release-trusted checkpoint (block 1284), independently checks subsequent headers for AQM64 PoW, difficulty, hash continuity and timestamps, compares peers, and broadcasts locally signed transactions to multiple nodes. Full transaction and UTXO validation still belongs to full nodes."), 12, false);
+                "Tryb lekki bazuje na zgodności minimum trzech publicznych grup sieci /16. Saldo i historia są zgłaszane przez węzły; przed wysłaniem wymagamy także identycznych UTXO z trzech grup i lokalnie podpisujemy transakcję ML-DSA-87. Portfel nie weryfikuje niezależnie AQM64 ani pełnego stanu UTXO. Węzły mogą być pod kontrolą jednego operatora.",
+                "Light mode relies on agreement across at least three public /16 network groups. Balances and history are peer-reported; sending also requires identical UTXOs from three groups and uses local ML-DSA-87 signing. This wallet does not independently verify AQM64 or the full UTXO state. Different network groups may share an operator."), 12, false);
         model.setTextColor(MUTED);
         root.addView(model, mt(18));
 
@@ -515,37 +536,24 @@ public class MainActivity extends Activity {
         if ("wallet".equals(which)) topTitle.setText(tr("Portfel", "Wallet"));
         if ("send".equals(which)) topTitle.setText(tr("Wyślij", "Send"));
         if ("network".equals(which)) topTitle.setText(tr("Sieć na żywo", "Network Live"));
-        if ("wallet".equals(which)) refreshAll();
+        if ("wallet".equals(which)) {
+            refreshAll();
+            scheduleLightHistory();
+        }
     }
 
     private String discoverResilientNode() throws Exception {
-        Set<String> candidates = new LinkedHashSet<>();
-        if (nodeUrl != null && !nodeUrl.isEmpty()) candidates.add(nodeUrl);
-
         String cached = prefs.getString("known_nodes", "[]");
-        try {
-            JSONArray a = new JSONArray(cached);
-            for (int i = 0; i < a.length() && i < 32; i++) {
-                String p = a.optString(i, "").trim();
-                if (p.startsWith("https://") || p.startsWith("http://")) candidates.add(p);
-            }
-        } catch (Exception ignored) {
-        }
-
-        for (String candidate : candidates) {
-            try {
-                Bridge.status(candidate);
-                return candidate;
-            } catch (Exception ignored) {
-            }
-        }
-        return Bridge.discoverNode();
+        return Bridge.discoverResilientNode(nodeUrl == null ? "" : nodeUrl, cached);
     }
 
     private void rememberNetwork(String node) {
         try {
             Set<String> nodes = new LinkedHashSet<>();
-            if (node != null && node.startsWith("https://")) nodes.add(node);
+            // discoverResilientNode/Bridge.status already verified this endpoint
+            // against the exact AuronQ Mainnet Network ID. Public IPv4 full nodes
+            // intentionally use HTTP on port 18444, so persist both safe schemes.
+            if (node != null && (node.startsWith("https://") || node.startsWith("http://"))) nodes.add(node);
 
             try {
                 String learned = Bridge.peerCandidates(node);
@@ -579,9 +587,10 @@ public class MainActivity extends Activity {
     // UI callbacks invoke this on the main thread. Do not share the wallet
     // executor with network polling or PoW verification.
     private void refreshAll() {
+        // Lightweight mode: never replay memory-hard AQM64 headers or fetch
+        // advisory checkpoints on a phone's normal startup/refresh path.
+        // Full nodes validate the network; the app visibly reports peer trust.
         refreshPreview();
-        refreshVerification();
-        refreshPeerCheckpointHints();
     }
 
     private void refreshPreview() {
@@ -593,16 +602,12 @@ public class MainActivity extends Activity {
             try {
                 String known = prefs.getString("known_nodes", "[]");
                 String raw = Bridge.quorumSnapshot(known, 1);
-                String progress = null;
-                try {
-                    progress = Bridge.headerSyncProgress(headerCacheFile.getAbsolutePath());
-                } catch (Exception ignored) {
-                    // Progress is informational; network preview still works.
-                }
-                final String verifiedProgress = progress;
                 runOnUiThread(() -> {
                     applyNetworkPreview(raw);
-                    applySyncProgress(verifiedProgress);
+                    if (walletFile.exists()) {
+                        scheduleFastBalance();
+                        if ("wallet".equals(currentScreen)) scheduleLightHistory();
+                    }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> handleNetworkRefreshFailure(e.getMessage()));
@@ -612,6 +617,164 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    // A snapshot from at least three distinct public IPv4 /16 netgroups is
+    // suitable for *displaying a peer-reported balance*, never for spending.
+    // Unknown hostnames are not counted as independent operators.
+    private static String balanceNetgroup(String node) {
+        try {
+            String host = new URI(node).getHost();
+            if (host == null) return "";
+            String[] parts = host.split("\\.");
+            if (parts.length != 4) return "";
+            for (String part : parts) {
+                int octet = Integer.parseInt(part);
+                if (octet < 0 || octet > 255) return "";
+            }
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            int c = Integer.parseInt(parts[2]);
+            if (a == 0 || a == 10 || a == 127 || a >= 224
+                    || (a == 169 && b == 254)
+                    || (a == 172 && b >= 16 && b <= 31)
+                    || (a == 192 && b == 168)
+                    || (a == 100 && b >= 64 && b <= 127)
+                    || (a == 192 && b == 0 && c == 2)
+                    || (a == 198 && b == 51 && c == 100)
+                    || (a == 203 && b == 0 && c == 113)) return "";
+            return parts[0] + "." + parts[1];
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static boolean threeIndependentGroups(JSONArray nodes) {
+        if (nodes == null) return false;
+        Set<String> groups = new LinkedHashSet<>();
+        for (int i = 0; i < nodes.length(); i++) {
+            String key = balanceNetgroup(nodes.optString(i, ""));
+            if (!key.isEmpty()) groups.add(key);
+        }
+        return groups.size() >= 3;
+    }
+
+    // Must be called on the UI thread. Fast balances are *not* independent
+    // AQM64 proofs, and must not change verifiedHeight/Tip/Work or Send buttons.
+    private void scheduleFastBalance() {
+        JSONObject state = latestQuickSnapshot;
+        if (state == null || walletAddress.isEmpty() || !walletFile.exists()) return;
+        if (!Bridge.mainnetNetworkID().equals(state.optString("network_id", ""))) return;
+        long height = state.optLong("height", -1);
+        String tip = state.optString("tip", "");
+        String work = state.optString("chain_work", "");
+        if (height < 1 || !tip.matches("[0-9a-fA-F]{128}") || work.isEmpty()
+                || state.optInt("peer_agreement", 0) < 3
+                || !threeIndependentGroups(state.optJSONArray("agreement_nodes"))) {
+            walletTrustStatus.setText(tr("Czekam na zgodne grupy węzłów — saldo nieustalone",
+                    "Waiting for independent peer groups — balance unknown"));
+            walletTrustStatus.setTextColor(BLUE);
+            return;
+        }
+        final String address = walletAddress;
+        final long generation = walletGeneration;
+        final String requestKey = address + ":" + height + ":" + tip + ":" + work + ":" + state.optInt("mempool", -1);
+        if (requestKey.equals(lastFastBalanceKey) || !fastBalanceBusy.compareAndSet(false, true)) return;
+        fastBalanceExecutor.execute(() -> {
+            String balance = null;
+            try {
+                // This filters balance providers against the observed chain
+                // (tip, work and height), without doing expensive header replay.
+                balance = Bridge.fastBalanceOnObservedChain(
+                        prefs.getString("known_nodes", "[]"), address, tip, work, height);
+            } catch (Exception ignored) {
+            }
+            final String raw = balance;
+            runOnUiThread(() -> {
+                fastBalanceBusy.set(false);
+                JSONObject latest = latestQuickSnapshot;
+                if (generation != walletGeneration || !address.equals(walletAddress)
+                        || latest == null || latest.optLong("height", -1) != height
+                        || !tip.equalsIgnoreCase(latest.optString("tip", ""))
+                        || !work.equalsIgnoreCase(latest.optString("chain_work", "")))
+                    return;
+                if (raw == null) {
+                    walletTrustStatus.setText(tr("Saldo nieustalone — ponawiam odczyt z węzłów",
+                            "Balance unknown — retrying peer requests"));
+                    walletTrustStatus.setTextColor(BLUE);
+                    return;
+                }
+                try {
+                    JSONObject result = new JSONObject(raw);
+                    String amount = result.optString("spendable", "");
+                    if (!address.equals(result.optString("address", ""))
+                            || !amount.matches("[0-9]+\\.[0-9]{8}")
+                            || result.optInt("peer_agreement", 0) < 3
+                            || !threeIndependentGroups(result.optJSONArray("agreement_nodes")))
+                        return;
+                    lastFastBalanceKey = requestKey;
+                    if (!verifiedBalanceDisplayed) {
+                        dashBalance.setText(amount);
+                        walletBalance.setText(amount + " AURQ");
+                        walletTrustStatus.setText(tr(
+                                "Saldo zgodne w 3 grupach sieci — bez pełnej weryfikacji AQM64",
+                                "Balance agreed across 3 network groups — not a full AQM64 proof"));
+                        walletTrustStatus.setTextColor(BLUE);
+                    }
+                } catch (Exception ignored) {
+                    // Never show zero merely because the result was malformed.
+                }
+            });
+        });
+    }
+
+
+    // The confirmed part of the transaction history must agree in at least
+    // two independent public /16 groups on the same tip. The entire operation
+    // is read-only and stays off the UI thread. No checkpoint is involved.
+    private void scheduleLightHistory() {
+        JSONObject state = latestQuickSnapshot;
+        if (state == null || walletAddress.isEmpty() || !walletFile.exists()) return;
+        if (!Bridge.mainnetNetworkID().equals(state.optString("network_id", ""))) return;
+        long height = state.optLong("height", -1);
+        String tip = state.optString("tip", "");
+        String work = state.optString("chain_work", "");
+        if (height <= 0 || !tip.matches("[0-9a-fA-F]{128}") || work.isEmpty()
+                || state.optInt("peer_agreement", 0) < 3
+                || !threeIndependentGroups(state.optJSONArray("agreement_nodes"))) return;
+        final String address = walletAddress;
+        final long generation = walletGeneration;
+        final String key = address + ":" + height + ":" + tip + ":" + work
+                + ":" + state.optInt("mempool", -1);
+        if (key.equals(lastHistoryKey) || !lightHistoryBusy.compareAndSet(false, true)) return;
+        lightHistoryExecutor.execute(() -> {
+            String response = null;
+            try {
+                response = Bridge.lightHistoryOnObservedChain(
+                        prefs.getString("known_nodes", "[]"), address, tip, work, height, 50);
+            } catch (Exception ignored) {
+            }
+            final String raw = response;
+            runOnUiThread(() -> {
+                lightHistoryBusy.set(false);
+                JSONObject latest = latestQuickSnapshot;
+                if (generation != walletGeneration || !address.equals(walletAddress)
+                        || latest == null || latest.optLong("height", -1) != height
+                        || !tip.equalsIgnoreCase(latest.optString("tip", ""))
+                        || !work.equalsIgnoreCase(latest.optString("chain_work", ""))) return;
+                if (raw != null) {
+                    lastHistoryKey = key;
+                    applyHistory(raw);
+                } else if ("wallet".equals(currentScreen)) {
+                    walletHistoryStatus.setText(tr(
+                            "Historia: oczekiwanie na zgodne odpowiedzi z węzłów",
+                            "History: waiting for matching peer responses"));
+                    walletHistoryStatus.setTextColor(BLUE);
+                }
+            });
+        });
+    }
+
+    // Historical diagnostic helper only: never called in lightweight mode.
     private void refreshPeerCheckpointHints() {
         long now = SystemClock.elapsedRealtime();
         if (peerCheckpointBusy.get() || now - lastPeerCheckpointProbe < 900_000L) return;
@@ -730,7 +893,21 @@ public class MainActivity extends Activity {
             final String finalHistory = history;
             final String finalHistoryError = historyError;
             runOnUiThread(() -> {
-                if (finalBalance != null) applyBalance(finalBalance);
+                if (finalBalance != null
+                        && state.optLong("verified_height", -1) == verifiedHeight
+                        && state.optString("verified_tip", "").equalsIgnoreCase(verifiedTip)
+                        && latestQuickSnapshot != null
+                        && latestQuickSnapshot.optLong("height", -1) == verifiedHeight
+                        && verifiedTip.equalsIgnoreCase(latestQuickSnapshot.optString("tip", ""))) {
+                    try {
+                        JSONObject corroboration = new JSONObject(finalBalance);
+                        if (corroboration.optInt("peer_agreement", 0) >= 2) {
+                            applyBalance(finalBalance);
+                        }
+                    } catch (Exception ignored) {
+                        // A malformed response is never rendered as a balance.
+                    }
+                }
                 if (finalHistory != null) {
                     applyHistory(finalHistory);
                 } else if (finalHistoryError != null && "wallet".equals(currentScreen)) {
@@ -836,6 +1013,22 @@ public class MainActivity extends Activity {
     private void applyNetworkPreview(String raw) {
         try {
             JSONObject j = new JSONObject(raw);
+            if (!Bridge.mainnetNetworkID().equals(j.optString("network_id", ""))) return;
+            String newTip = j.optString("tip", "");
+            long newHeight = j.optLong("height", -1);
+            if (newHeight < 1 || !newTip.matches("[0-9a-fA-F]{128}")) return;
+            if (latestQuickSnapshot != null
+                    && (latestQuickSnapshot.optLong("height", -1) != newHeight
+                    || !latestQuickSnapshot.optString("tip", "").equalsIgnoreCase(newTip))) {
+                lastFastBalanceKey = "";
+                verifiedBalanceDisplayed = false;
+                dashBalance.setText("—");
+                walletBalance.setText("— AURQ");
+                walletTrustStatus.setText(tr("Nowy blok — aktualizuję saldo…",
+                        "New block — refreshing balance…"));
+                walletTrustStatus.setTextColor(BLUE);
+            }
+            latestQuickSnapshot = j;
             networkReachable = true;
             nodeUrl = j.optString("node", nodeUrl);
             long height = j.optLong("height");
@@ -845,21 +1038,22 @@ public class MainActivity extends Activity {
             dashHeight.setText(String.valueOf(height));
             dashPeers.setText(String.valueOf(peers));
             dashMempool.setText(String.valueOf(mempool));
-            // Never turn a currently verified state into a generic "unverified"
-            // state just because a background status poll completed later.
-            if (verifiedHeight >= 0
-                    && verifiedHeight == height
-                    && verifiedTip.equalsIgnoreCase(j.optString("tip", ""))
-                    && verifiedWork.equalsIgnoreCase(j.optString("chain_work", ""))) {
-                return;
-            }
-            dashNode.setText(headerCacheFile != null && headerCacheFile.exists()
-                    ? tr("● Połączono • trwa weryfikacja AQM64…", "● Connected • verifying AQM64…")
-                    : tr("● Połączono • sprawdzam nagłówki od punktu 1284…", "● Connected • checking headers after checkpoint 1284…"));
+            int agreement = j.optInt("peer_agreement", 0);
+            boolean lightQuorum = agreement >= 3
+                    && threeIndependentGroups(j.optJSONArray("agreement_nodes"));
+            dashNode.setText(lightQuorum
+                    ? tr("● Połączono • 3 grupy zgodne • tryb lekki",
+                            "● Connected • 3 network groups agree • light mode")
+                    : tr("● Połączono • oczekiwanie na 3 zgodne grupy węzłów",
+                            "● Connected • waiting for 3 matching peer groups"));
             dashNode.setTextColor(BLUE);
             dashTip.setText("Tip: " + shortHash(j.optString("tip")));
 
-            netStatus.setText(tr("● Sieć osiągalna • lokalna weryfikacja nagłówków trwa", "● Network reachable • local header verification in progress"));
+            netStatus.setText(lightQuorum
+                    ? tr("● Tryb lekki • zgodność grup, bez weryfikacji PoW",
+                            "● Light mode • peer-group agreement, no independent PoW")
+                    : tr("● Sieć osiągalna • oczekiwanie na zgodność grup",
+                            "● Network reachable • waiting for group agreement"));
             netStatus.setTextColor(BLUE);
             netHeight.setText(String.valueOf(height));
             netPeers.setText(String.valueOf(peers));
@@ -892,6 +1086,16 @@ public class MainActivity extends Activity {
 
     private void setNetworkOffline(String error) {
         networkReachable = false;
+        latestQuickSnapshot = null;
+        lastFastBalanceKey = "";
+        verifiedBalanceDisplayed = false;
+        if (walletTrustStatus != null && walletFile.exists()) {
+            walletTrustStatus.setText(tr("Brak połączenia — saldo nieustalone",
+                    "Disconnected — balance unknown"));
+            walletTrustStatus.setTextColor(BLUE);
+            walletBalance.setText("— AURQ");
+            dashBalance.setText("—");
+        }
         topNetworkDot.setTextColor(DANGER);
         dashNode.setText(tr("● Brak połączenia", "● Offline"));
         dashNode.setTextColor(DANGER);
@@ -939,9 +1143,17 @@ public class MainActivity extends Activity {
     private void applyBalance(String raw) {
         try {
             JSONObject j = new JSONObject(raw);
-            String spendable = j.optString("spendable", "0.00000000");
+            String spendable = j.optString("spendable", "");
+            if (!spendable.matches("[0-9]+\\.[0-9]{8}")) return;
             dashBalance.setText(spendable);
             walletBalance.setText(spendable + " AURQ");
+            verifiedBalanceDisplayed = true;
+            if (walletTrustStatus != null) {
+                walletTrustStatus.setText(tr(
+                        "Sprawdzono nagłówki AQM64; saldo uzgodnione przez węzły",
+                        "AQM64 headers checked; balance corroborated by peers"));
+                walletTrustStatus.setTextColor(ACCENT);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -1033,11 +1245,24 @@ public class MainActivity extends Activity {
             return;
         }
         String password = passwordInput.getText().toString();
+        String confirmation = confirmPasswordInput.getText().toString();
+        if (password.codePointCount(0, password.length()) < 12) {
+            passwordInput.setError(tr("Hasło musi mieć co najmniej 12 znaków", "Password must have at least 12 characters"));
+            passwordInput.requestFocus();
+            return;
+        }
+        if (!password.equals(confirmation)) {
+            confirmPasswordInput.setError(tr("Hasła nie są identyczne", "Passwords do not match"));
+            confirmPasswordInput.requestFocus();
+            return;
+        }
         run(tr("Tworzenie portfela…", "Creating wallet…"),
                 () -> Bridge.createWallet(walletFile.getAbsolutePath(), password),
                 value -> {
                     walletAddress = value;
                     lastHistoryKey = "";
+                    passwordInput.setText("");
+                    confirmPasswordInput.setText("");
                     loadWalletState();
                     refreshAll();
                     toast(tr("Portfel utworzony", "Wallet created"));
@@ -1077,10 +1302,19 @@ public class MainActivity extends Activity {
             toast(tr("Najpierw utwórz albo zaimportuj portfel", "Create or import a wallet first"));
             return;
         }
-        if (nodeUrl.isEmpty() || verifiedHeight < 0 || verifiedTip.isEmpty() || verifiedWork.isEmpty()) {
-            toast(tr("Brak niezależnie zweryfikowanego stanu AuronQ Mainnet", "No independently verified AuronQ Mainnet state"));
+        JSONObject chain = latestQuickSnapshot;
+        if (chain == null || !Bridge.mainnetNetworkID().equals(chain.optString("network_id", ""))
+                || chain.optInt("peer_agreement", 0) < 3
+                || !threeIndependentGroups(chain.optJSONArray("agreement_nodes"))
+                || !chain.optString("tip", "").matches("[0-9a-fA-F]{128}")
+                || chain.optString("chain_work", "").isEmpty() || chain.optLong("height", -1) < 1) {
+            toast(tr("Wysyłka wymaga zgodności 3 grup węzłów Mainnet",
+                    "Sending requires agreement of three Mainnet peer groups"));
             return;
         }
+        final String tip = chain.optString("tip");
+        final String work = chain.optString("chain_work");
+        final long height = chain.optLong("height");
         String password = sendPassword.getText().toString();
         String to = recipientInput.getText().toString().trim();
         String amount = amountInput.getText().toString().trim();
@@ -1088,20 +1322,20 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(tr("Potwierdź wysyłkę", "Confirm transaction"))
                 .setMessage(tr(
-                        "Wyślij " + amount + " AURQ na:\n\n" + to + "\n\nTransakcja po zatwierdzeniu w blockchainie jest nieodwracalna.",
-                        "Send " + amount + " AURQ to:\n\n" + to + "\n\nA confirmed blockchain transaction is irreversible."))
+                        "Wyślij " + amount + " AURQ na:\n\n" + to + "\n\nTryb lekki: stan i UTXO są potwierdzane przez 3 grupy węzłów, bez niezależnej weryfikacji AQM64. Transakcja jest nieodwracalna.",
+                        "Send " + amount + " AURQ to:\n\n" + to + "\n\nLight mode: chain state and UTXOs are checked across 3 peer groups, without independent AQM64 verification. Transactions are irreversible."))
                 .setNegativeButton(tr("Anuluj", "Cancel"), null)
                 .setPositiveButton(tr("Wyślij", "Send"), (d, w) ->
                         run(tr("Podpisywanie i wysyłanie…", "Signing and sending…"),
-                                () -> Bridge.sendMultiVerified(
+                                 () -> Bridge.sendMultiLight(
                                         prefs.getString("known_nodes", "[]"),
                                         walletFile.getAbsolutePath(),
                                         password,
                                         to,
                                         amount,
-                                        verifiedTip,
-                                        verifiedWork,
-                                        verifiedHeight),
+                                        tip,
+                                        work,
+                                        height),
                                 value -> {
                                     try {
                                         JSONObject j = new JSONObject(value);
@@ -1138,6 +1372,7 @@ public class MainActivity extends Activity {
                         walletAddress = "";
                         lastHistoryKey = "";
                         passwordInput.setText("");
+                        confirmPasswordInput.setText("");
                         loadWalletState();
                         refreshAll();
                         toast(tr("Lokalny portfel usunięty", "Local wallet deleted"));
@@ -1149,11 +1384,24 @@ public class MainActivity extends Activity {
     }
 
     private void loadWalletState() {
+        walletGeneration++;
+        lastFastBalanceKey = "";
+        lastHistoryKey = "";
+        verifiedBalanceDisplayed = false;
+        if (walletFile.exists()) {
+            dashBalance.setText("—");
+            walletBalance.setText("— AURQ");
+            walletTrustStatus.setText(tr("Pobieram saldo z niezależnych węzłów…",
+                    "Checking balance with independent peers…"));
+            walletTrustStatus.setTextColor(BLUE);
+        }
         if (!walletFile.exists()) {
             walletAddress = "";
             walletAddressText.setText(tr("Brak lokalnego portfela", "No local wallet"));
-            walletBalance.setText("0.00000000 AURQ");
-            dashBalance.setText("0.00000000");
+            walletBalance.setText("— AURQ");
+            dashBalance.setText("—");
+            walletTrustStatus.setText(tr("Brak lokalnego portfela", "No local wallet"));
+            walletTrustStatus.setTextColor(MUTED);
             backupButton.setEnabled(false);
             copyButton.setEnabled(false);
             sendShortcutButton.setEnabled(false);
@@ -1171,6 +1419,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     walletAddress = addr;
                     walletAddressText.setText(addr);
+                    scheduleFastBalance();
                     backupButton.setEnabled(true);
                     copyButton.setEnabled(true);
                     sendShortcutButton.setEnabled(true);
@@ -1456,6 +1705,8 @@ public class MainActivity extends Activity {
         networkPreviewExecutor.shutdownNow();
         headerVerificationExecutor.shutdownNow();
         peerCheckpointExecutor.shutdownNow();
+        fastBalanceExecutor.shutdownNow();
+        lightHistoryExecutor.shutdownNow();
         super.onDestroy();
     }
 }
