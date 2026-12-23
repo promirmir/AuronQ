@@ -103,14 +103,18 @@ func (w *Wallet) Close() {
 func (w *Wallet) Address() string   { return w.File.Address }
 func (w *Wallet) PublicKey() []byte { return append([]byte(nil), w.pub...) }
 
-func EstimateFee(inputCount, outputCount int) uint64 {
+func walletSignedSize(inputCount, outputCount int) int {
 	tx := Transaction{Version: TxVersion, Inputs: make([]TxInput, inputCount), Outputs: make([]TxOutput, outputCount)}
 	for i := range tx.Inputs {
 		tx.Inputs[i].PublicKey = make([]byte, MLDSA87PublicKeySize)
 		tx.Inputs[i].Signature = make([]byte, MLDSA87SignatureSize)
 		tx.Inputs[i].Sequence = SequenceFinal
 	}
-	size := tx.BaseSize()
+	return tx.BaseSize()
+}
+
+func EstimateFee(inputCount, outputCount int) uint64 {
+	size := walletSignedSize(inputCount, outputCount)
 	return uint64((size+999)/1000) * MinRelayFeePerKB
 }
 
@@ -131,37 +135,38 @@ func (w *Wallet) BuildTransaction(utxos []UTXORecord, to string, amount uint64, 
 	if w.File.NetworkByte != network {
 		return Transaction{}, 0, errors.New("wallet network mismatch")
 	}
-	sort.Slice(utxos, func(i, j int) bool { return utxos[i].UTXO.Out.Value < utxos[j].UTXO.Out.Value })
-	selected := []UTXORecord{}
-	var total uint64
-	var fee uint64
-	for _, u := range utxos {
-		selected = append(selected, u)
+	// With fixed-size witnesses, the largest n outputs fund the greatest
+	// amount for n inputs. Do not reorder the caller's UTXO snapshot.
+	utxos = append([]UTXORecord(nil), utxos...)
+	sort.SliceStable(utxos, func(i, j int) bool { return utxos[i].UTXO.Out.Value > utxos[j].UTXO.Out.Value })
+	var total, fee uint64
+	var selected []UTXORecord
+	for i, u := range utxos {
+		size := walletSignedSize(i+1, 2)
+		if size > MaxTxBytes {
+			return Transaction{}, 0, fmt.Errorf("transaction too large: maximum %d inputs with change; reduce the amount or consolidate smaller outputs first", i)
+		}
+		if u.UTXO.Out.Value > MaxSupplyAtoms-total {
+			return Transaction{}, 0, errors.New("invalid wallet input total")
+		}
 		total += u.UTXO.Out.Value
-		// assume change output; if exact no-change becomes slightly smaller, overpay is acceptable but we recompute below.
-		fee = EstimateFee(len(selected), 2)
-		if total >= amount+fee {
+		fee = uint64((size+999)/1000) * MinRelayFeePerKB
+		if total >= amount && total-amount >= fee {
+			selected = utxos[:i+1]
 			break
 		}
 	}
-	if total < amount+fee {
+	if len(selected) == 0 {
 		return Transaction{}, 0, fmt.Errorf("insufficient funds: have %.8f, need %.8f + fee", float64(total)/float64(Coin), float64(amount)/float64(Coin))
 	}
 	change := total - amount - fee
 	outputs := []TxOutput{{Value: amount, Scheme: scheme, KeyHash: kh}}
 	if change > 0 {
-		_, cs, ck, _ := DecodeAddress(w.Address())
+		_, cs, ck, err := DecodeAddress(w.Address())
+		if err != nil {
+			return Transaction{}, 0, err
+		}
 		outputs = append(outputs, TxOutput{Value: change, Scheme: cs, KeyHash: ck})
-	} else {
-		fee = EstimateFee(len(selected), 1)
-		if total < amount+fee {
-			return Transaction{}, 0, errors.New("insufficient funds after fee recalculation")
-		}
-		change = total - amount - fee
-		if change > 0 {
-			_, cs, ck, _ := DecodeAddress(w.Address())
-			outputs = append(outputs, TxOutput{Value: change, Scheme: cs, KeyHash: ck})
-		}
 	}
 	tx := Transaction{Version: TxVersion, Coinbase: false, LockHeight: 0, Outputs: outputs}
 	tx.Inputs = make([]TxInput, len(selected))
@@ -175,6 +180,9 @@ func (w *Wallet) BuildTransaction(utxos []UTXORecord, to string, amount uint64, 
 			return Transaction{}, 0, err
 		}
 		tx.Inputs[i].Signature = sig
+	}
+	if err := tx.ValidateBasic(); err != nil {
+		return Transaction{}, 0, err
 	}
 	actualFee := total
 	for _, o := range tx.Outputs {
