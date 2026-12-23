@@ -1105,7 +1105,7 @@ func (a *App) handleWalletHistory(w http.ResponseWriter, r *http.Request) {
 
 // Read-only quote; use the local chain, not a balance supplied by the UI.
 func (a *App) handleSendLimit(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Wallet string }
+	var q struct{ Wallet, Amount string }
 	if err := readBody(r, &q); err != nil {
 		apiError(w, 400, err)
 		return
@@ -1134,11 +1134,33 @@ func (a *App) handleSendLimit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	max, fee, count := aq.MaxWalletSend(us)
-	writeJSON(w, map[string]any{"ok": true, "address": wf.Address, "max": aq.FormatAmount(max), "fee": aq.FormatAmount(fee), "inputs": count})
+	result := map[string]any{"ok": true, "address": wf.Address, "max": aq.FormatAmount(max), "fee": aq.FormatAmount(fee), "inputs": count}
+	if strings.TrimSpace(q.Amount) != "" {
+		amt, err := aq.ParseAmount(strings.TrimSpace(q.Amount))
+		if err != nil {
+			apiError(w, 400, err)
+			return
+		}
+		plan, err := aq.PlanWalletPayment(us, amt)
+		if err != nil {
+			apiError(w, 400, err)
+			return
+		}
+		result["merges"] = plan.Merges
+		result["fees"] = aq.FormatAmount(plan.Fees)
+		result["first"] = aq.FormatAmount(plan.FirstNet)
+		result["firstFee"] = aq.FormatAmount(plan.FirstFee)
+		result["firstN"] = plan.FirstN
+	}
+	writeJSON(w, result)
 }
 
 func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Wallet, Password, To, Amount string }
+	var q struct {
+		Wallet, Password, To, Amount string
+		MergeFee, Target, Source     string
+		Consolidate                  bool
+	}
 	if err := readBody(r, &q); err != nil {
 		apiError(w, 400, err)
 		return
@@ -1177,10 +1199,31 @@ func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, err)
 		return
 	}
-	tx, fee, err := wa.BuildTransaction(us, strings.TrimSpace(q.To), amt, n.NetworkByte)
+	to := strings.TrimSpace(q.To)
+	var plan aq.PaymentPlan
+	if q.Consolidate {
+		target, parseErr := aq.ParseAmount(strings.TrimSpace(q.Target))
+		plan, err = aq.PlanWalletPayment(us, target)
+		if parseErr != nil || err != nil || plan.Merges == 0 || q.To != "" ||
+			q.Source != wa.Address() || amt != plan.FirstNet || q.MergeFee != aq.FormatAmount(plan.FirstFee) {
+			apiError(w, 400, errors.New("stale or invalid consolidation quote"))
+			return
+		}
+		to = wa.Address()
+	}
+	tx, fee, err := wa.BuildTransaction(us, to, amt, n.NetworkByte)
 	if err != nil {
 		apiError(w, 400, err)
 		return
+	}
+	if q.Consolidate {
+		_, scheme, key, decodeErr := aq.DecodeAddress(wa.Address())
+		if decodeErr != nil || fee != plan.FirstFee || len(tx.Inputs) != plan.FirstN ||
+			len(tx.Outputs) != 1 || tx.Outputs[0].Value != amt ||
+			tx.Outputs[0].Scheme != scheme || tx.Outputs[0].KeyHash != key {
+			apiError(w, 400, errors.New("unexpected consolidation result"))
+			return
+		}
 	}
 	res, err := cl.SubmitTx(tx)
 	if err != nil {
