@@ -167,6 +167,7 @@ type UTXORecord struct {
 }
 
 type Chain struct {
+	onOpen func(string, int, int)
 	mu           sync.RWMutex
 	dir          string
 	network      *NetworkConfig
@@ -178,13 +179,20 @@ type Chain struct {
 }
 
 func OpenChain(dir string, network *NetworkConfig) (*Chain, error) {
-	c := &Chain{dir: dir, network: network, utxos: map[string]UTXO{}, mempool: map[string]MempoolEntry{}}
+	return OpenChainWithProgress(dir, network, nil)
+}
+
+// OpenChainWithProgress observes local replay only. The callback runs synchronously
+// during opening, never while processing subsequent network blocks.
+func OpenChainWithProgress(dir string, network *NetworkConfig, report func(string, int, int)) (*Chain, error) {
+	c := &Chain{dir: dir, network: network, onOpen: report, utxos: map[string]UTXO{}, mempool: map[string]MempoolEntry{}}
 	if err := os.MkdirAll(filepath.Join(dir, "blocks"), 0755); err != nil {
 		return nil, err
 	}
 	if err := c.loadOrRebuild(); err != nil {
 		return nil, err
 	}
+	c.onOpen = nil
 	return c, nil
 }
 
@@ -256,8 +264,15 @@ func loadBlockFiles(dir string) ([]Block, error) {
 }
 
 func (c *Chain) rebuild() error {
+	report := func(stage string, done, total int) {
+		if c.onOpen != nil {
+			c.onOpen(stage, done, total)
+		}
+	}
+	report("scan", 0, 0)
 	files, _ := filepath.Glob(filepath.Join(c.dir, "blocks", "*.json"))
 	sort.Strings(files)
+	report("read", 0, len(files))
 	blocks := make([]Block, 0, len(files)+1)
 	if len(files) == 0 {
 		blocks = append(blocks, c.network.Genesis)
@@ -275,26 +290,31 @@ func (c *Chain) rebuild() error {
 				return err
 			}
 			blocks = append(blocks, bl)
+			report("read", len(blocks), len(files))
 		}
 		if len(blocks) == 0 || blocks[0].Hash() != c.network.Genesis.Hash() {
 			return errors.New("data directory belongs to a different network")
 		}
 	}
+	report("verify", 0, len(blocks))
 	ut := map[string]UTXO{}
 	st := ChainState{Height: 0, Tip: c.network.Genesis.Hash(), Issued: FounderAtoms, ChainWork: WorkForTarget(c.network.Genesis.Header.Target).Text(16)}
 	if err := applyGenesisUTXO(ut, &c.network.Genesis); err != nil {
 		return err
 	}
+	report("verify", 1, len(blocks))
 	history := []Block{c.network.Genesis}
 	for i := 1; i < len(blocks); i++ {
 		if err := validateApplyBlock(ut, &st, &blocks[i], history, time.Now().Unix(), c.network.Maturity()); err != nil {
 			return fmt.Errorf("invalid stored block %d: %w", i, err)
 		}
 		history = append(history, blocks[i])
+		report("verify", i+1, len(blocks))
 	}
 	c.blocks = blocks
 	c.utxos = ut
 	c.state = st
+	report("save", 0, 0)
 	return c.saveSnapshotLocked()
 }
 

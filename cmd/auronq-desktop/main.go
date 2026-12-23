@@ -81,7 +81,16 @@ type appState struct {
 	CryptoError      string       `json:"crypto_error,omitempty"`
 }
 
+type replayStatus struct {
+	Step string `json:"step"`
+	Done int    `json:"done"`
+	Total int   `json:"total"`
+	Idle int    `json:"idle"`
+	Elapsed int `json:"elapsed"`
+}
+
 type desktopStartupState struct {
+	Replay *replayStatus `json:"replay,omitempty"`
 	Version       string `json:"version"`
 	Phase         string `json:"phase"`
 	Message       string `json:"message"`
@@ -109,6 +118,9 @@ type App struct {
 	nodeRun      bool
 	nodeStarting bool
 	nodeStage    string
+	replay       replayStatus
+	replayStart  time.Time
+	replayChange time.Time
 	nodeErr      string
 	nodeURL      string
 
@@ -127,7 +139,7 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	// A second click should reopen the running UI without re-reading blockchain
 	// files or repeating the cryptographic self-test.
-	if reopenExisting("http://127.0.0.1:18445") {
+	if reopenExisting("http://127.0.0.1:18446") {
 		return
 	}
 	app, err := newApp()
@@ -138,11 +150,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	app.routes(mux)
-	ln, err := net.Listen("tcp", "127.0.0.1:18445")
+	ln, err := net.Listen("tcp", "127.0.0.1:18446")
 	if err != nil {
 		// AuronQ Desktop intentionally keeps the node/miner alive if the UI
 		// window is closed. Starting the EXE again reopens that existing instance.
-		if reopenExisting("http://127.0.0.1:18445") {
+		if reopenExisting("http://127.0.0.1:18446") {
 			return
 		}
 		log.Fatal(err)
@@ -214,7 +226,7 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(cfg, "AuronQ")
+	base := filepath.Join(cfg, "AuronQ-Progress-Test")
 	a := &App{baseDir: base, walletsDir: filepath.Join(base, "wallets"), nodeDir: filepath.Join(base, "nodes"), networkPath: filepath.Join(base, "network.json"), peerBookPath: filepath.Join(base, "peers.json"), peerBook: map[string][]string{}, nodeURL: "http://127.0.0.1:18444", exit: make(chan struct{}, 1)}
 	for _, d := range []string{a.baseDir, a.walletsDir, a.nodeDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
@@ -478,6 +490,12 @@ func (a *App) startupSnapshot() desktopStartupState {
 		NodeRunning: a.nodeRun, Error: a.nodeErr,
 	}
 	starting, stage, nodeURL := a.nodeStarting, a.nodeStage, a.nodeURL
+	if starting && a.replay.Step != "" {
+		progress := a.replay
+		progress.Idle = int(time.Since(a.replayChange) / time.Second)
+		progress.Elapsed = int(time.Since(a.replayStart) / time.Second)
+		out.Replay = &progress
+	}
 	a.mu.RUnlock()
 	switch {
 	case !out.NetworkLoaded:
@@ -928,6 +946,8 @@ func (a *App) startNode() (startErr error) {
 		return errors.New("najpierw zaimportuj network.json")
 	}
 	a.nodeStarting = true
+	a.replay = replayStatus{}
+	a.replayStart = time.Now()
 	a.nodeStage = "Sprawdzanie lokalnego węzła..."
 	a.nodeErr = ""
 	a.mu.Unlock()
@@ -961,11 +981,17 @@ func (a *App) startNode() (startErr error) {
 	if err := os.MkdirAll(networkNodeDir, 0700); err != nil {
 		return err
 	}
-	chain, err := aq.OpenChain(networkNodeDir, n)
+	chain, err := aq.OpenChainWithProgress(networkNodeDir, n, func(step string, done, total int) {
+		a.mu.Lock()
+		a.replay = replayStatus{Step: step, Done: done, Total: total}
+		a.replayChange = time.Now()
+		a.mu.Unlock()
+	})
 	if err != nil {
 		return err
 	}
 	a.mu.Lock()
+	a.replay = replayStatus{}
 	a.nodeStage = "Przygotowywanie połączeń sieci P2P..."
 	a.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())

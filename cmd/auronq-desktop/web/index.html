@@ -40,10 +40,11 @@
     <div class="content">
       <div id="cryptoBanner"></div>
       <div id="startupPanel" class="startup-panel" data-phase="preparing" role="status" aria-live="polite">
-        <span class="startup-indicator" aria-hidden="true"></span>
+        <strong>TEST</strong><span class="startup-indicator" aria-hidden="true"></span>
         <div class="startup-text">
           <strong id="startupTitle">Uruchamianie AuronQ Desktop...</strong>
           <p id="startupMessage">Odczytywanie lokalnego stanu aplikacji.</p>
+          <progress id="replayBar" hidden style="width:100%;accent-color:var(--accent)" aria-labelledby="startupMessage"></progress>
           <div id="startupMetrics" class="startup-metrics"></div>
         </div>
       </div>
@@ -184,10 +185,20 @@ function setLang(x){if(x!=='pl'&&x!=='en')return;lang=x;localStorage.setItem('au
 let state=null, importWalletBlob=null, currentView='dashboard', historyItems=[], historyWalletName='', historyLoading=false;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-let startup=null, startupPending=false;
+let startup=null, startupPending=false, lastResponse=performance.now(), unreachable=false;
 function renderStartup(){
  const panel=$('startupPanel');
  if(!panel)return;
+ const bar=$('replayBar');
+ bar.hidden=true;
+ if(unreachable){
+   panel.style.display='flex';
+   panel.dataset.phase='error';
+   $('startupTitle').textContent=lang==='en'?'No response from Desktop':'Brak odpowiedzi aplikacji Desktop';
+   $('startupMessage').textContent=(lang==='en'?'Cannot confirm progress. No response for ':'Nie można potwierdzić postępu. Brak odpowiedzi od ')+Math.floor((performance.now()-lastResponse)/1000)+' s';
+   $('startupMetrics').textContent='';
+   return;
+ }
  const v=startup;
  if(!v)return;
  panel.style.display=v.phase==='setup'?'none':'flex';
@@ -214,6 +225,32 @@ function renderStartup(){
  // During a slow chain open, report the exact stage emitted by the backend.
  $('startupMessage').textContent=phase==='preparing'&&!en?(v.message||messages.preparing[en]):
    phase==='error'?(v.error||messages.error[en]):(messages[phase]||messages.preparing)[en];
+ const p=v.replay;
+ if(phase==='preparing' && p){
+   const stages={
+     scan:['Wyszukiwanie lokalnych plików bloków','Scanning local block files'],
+     read:['Wczytywanie plików bloków','Reading block files'],
+     verify:['Weryfikacja bloków i odbudowa UTXO','Verifying blocks and rebuilding UTXOs'],
+     save:['Zapisywanie stanu łańcucha','Saving chain state']
+   };
+   const title=(stages[p.step]||labels.preparing)[en];
+   $('startupMessage').textContent=title;
+   let count='';
+   if(p.total>0){
+     bar.max=p.total;
+     bar.value=p.done;
+     bar.hidden=false;
+     count=p.done+' / '+p.total+' ('+Math.floor(100*p.done/p.total)+'%) · ';
+   }
+   const stale=p.idle>=30;
+   if(stale){
+     panel.dataset.phase='offline';
+     $('startupTitle').textContent=en?'Desktop responds, but progress has not changed':'Desktop odpowiada, ale nie odnotowano postępu';
+   }
+   $('startupMetrics').textContent=count+(en?'Elapsed: ':'Od startu: ')+p.elapsed+' s · '+
+     (en?'Last progress: ':'Ostatni postęp: ')+p.idle+(en?' s ago':' s temu');
+   return;
+ }
  $('startupMetrics').textContent=v.node_running?
    (en?'Local block: ':'Lokalny blok: ')+num(v.height)+(en?' • Connected peers: ':' • Połączone peery: ')+num(v.peers):
    (phase==='preparing'?(en?'Blockchain loading may take a while.':'Wczytywanie blockchaina może potrwać dłuższą chwilę.'):'');
@@ -227,10 +264,15 @@ async function refreshStartup(){
    const r=await fetch('/api/startup',{cache:'no-store',signal:controller.signal});
    if(!r.ok)throw new Error('HTTP '+r.status);
    startup=await r.json();
+   lastResponse=performance.now();
+   unreachable=false;
    renderStartup();
  }catch(e){
    // Do not silently hide a slow or unreachable local backend.
-   if(!startup){
+   if(performance.now()-lastResponse>=5000){
+     unreachable=true;
+     renderStartup();
+   }else if(!startup){
      $('startupTitle').textContent=lang==='en'?'Waiting for AuronQ':'Oczekiwanie na AuronQ';
      $('startupMessage').textContent=lang==='en'?'Checking the local application service...':'Sprawdzanie lokalnej usługi aplikacji...';
    }
@@ -310,3 +352,4 @@ window.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key==='1')showView('dashbo
 </script>
 </body>
 </html>
+
