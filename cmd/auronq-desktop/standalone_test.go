@@ -36,3 +36,15 @@ func TestStandaloneReplay(t *testing.T){
  })
  if err!=nil||!read||!verified||!saved{t.Fatal(err,read,verified,saved)}
 }
+
+func TestDirectNoSeeds(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"network.json")
+ if err:=os.WriteFile(path,[]byte(testNetwork),0600);err!=nil{t.Fatal(err)}
+ n,err:=aq.LoadNetwork(path)
+ if err!=nil{t.Fatal(err)}
+ n.SeedPeers=[]string{"http://example.invalid:18444"}
+ n.BootstrapManifests=[]string{"https://example.invalid/m"}
+ n.DNSSeeds=[]string{"example.invalid"}
+ d:=directConfig(n)
+ if len(d.SeedPeers)+len(d.DNSSeeds)+len(d.BootstrapManifests)!=0 || d.NetworkID().String()!="44e62c2ace002a6660c14e252173c1aa303529c68e40c998e92da2b453f44f30b1e58c94d533587e2186004593fb856c433fcdb5418ed430ec8617e29529365c" {t.Fatal("unexpected direct config",d.NetworkID())}
+}

@@ -30,14 +30,21 @@ type NodeConfig struct {
 }
 
 // LastPeerReport is a UI hint, never a trusted synchronization target.
-func (n *Node) LastPeerReport() (uint64,time.Time) {
+func (n *Node) LastPeerReport() (uint64,time.Time,int) {
 	n.reportMu.Lock()
 	defer n.reportMu.Unlock()
-	return n.reportHeight,n.reportTime
+	count:=0
+	n.pmu.RLock()
+	for peer,at:=range n.recentHello {
+		if _,ok:=n.peers[peer];ok && time.Since(at)<60*time.Second {count++}
+	}
+	n.pmu.RUnlock()
+	return n.reportHeight,n.reportTime,count
 }
 
 type Node struct {
 	reportMu sync.Mutex
+	recentHello map[string]time.Time
 	reportHeight uint64
 	reportTime time.Time
 	Chain      *Chain
@@ -1639,6 +1646,9 @@ func (n *Node) syncPeer(peer string) error {
 	}
 	n.reportMu.Lock()
 	n.reportHeight, n.reportTime = hello.Height, time.Now()
+	if n.recentHello==nil {n.recentHello=make(map[string]time.Time)}
+	for p,at:=range n.recentHello {if time.Since(at)>=60*time.Second{delete(n.recentHello,p)}}
+	if len(n.recentHello)<maxKnownPeers {n.recentHello[peer]=n.reportTime}
 	n.reportMu.Unlock()
 	go n.announceSelf(peer)
 	if hello.Advertise != "" {

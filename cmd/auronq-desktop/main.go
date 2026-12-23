@@ -25,7 +25,7 @@ import (
 	aq "auronq/internal/auronq"
 )
 
-const desktopVersion = "1.7.14-startup-test"
+const desktopVersion = "1.7.14-direct-test"
 
 //go:embed web/*
 var webFS embed.FS
@@ -90,6 +90,9 @@ type replayStatus struct {
 }
 
 type desktopStartupState struct {
+	LANRounds int `json:"lan_rounds"`
+	LANHits int `json:"lan_hits"`
+	Recent int `json:"recent"`
 	PeerHeight uint64 `json:"peer_height"`
 	PeerAge *int `json:"peer_age,omitempty"`
 	Replay *replayStatus `json:"replay,omitempty"`
@@ -104,6 +107,8 @@ type desktopStartupState struct {
 }
 
 type App struct {
+	lanRounds int
+	lanHits int
 	mu sync.RWMutex
 
 	baseDir      string
@@ -141,7 +146,7 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	// A second click should reopen the running UI without re-reading blockchain
 	// files or repeating the cryptographic self-test.
-	if reopenExisting("http://127.0.0.1:18446") {
+	if reopenExisting("http://127.0.0.1:18447") {
 		return
 	}
 	app, err := newApp()
@@ -152,11 +157,11 @@ func main() {
 
 	mux := http.NewServeMux()
 	app.routes(mux)
-	ln, err := net.Listen("tcp", "127.0.0.1:18446")
+	ln, err := net.Listen("tcp", "127.0.0.1:18447")
 	if err != nil {
 		// AuronQ Desktop intentionally keeps the node/miner alive if the UI
 		// window is closed. Starting the EXE again reopens that existing instance.
-		if reopenExisting("http://127.0.0.1:18446") {
+		if reopenExisting("http://127.0.0.1:18447") {
 			return
 		}
 		log.Fatal(err)
@@ -228,7 +233,7 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(cfg, "AuronQ-Standalone-Test")
+	base := filepath.Join(cfg, "AuronQ-Direct-Test")
 	a := &App{baseDir: base, walletsDir: filepath.Join(base, "wallets"), nodeDir: filepath.Join(base, "nodes"), networkPath: filepath.Join(base, "network.json"), peerBookPath: filepath.Join(base, "peers.json"), peerBook: map[string][]string{}, nodeURL: "http://127.0.0.1:18444", exit: make(chan struct{}, 1)}
 	for _, d := range []string{a.baseDir, a.walletsDir, a.nodeDir} {
 		if err := os.MkdirAll(d, 0700); err != nil {
@@ -240,12 +245,6 @@ func newApp() (*App, error) {
 		if err:=os.WriteFile(tmp,[]byte(testNetwork),0600);err!=nil{return nil,err}
 		if err:=os.Rename(tmp,a.networkPath);err!=nil{return nil,err}
 	} else if err!=nil{return nil,err}
-	if b, e := os.ReadFile(a.peerBookPath); e == nil {
-		_ = json.Unmarshal(b, &a.peerBook)
-		if a.peerBook == nil {
-			a.peerBook = map[string][]string{}
-		}
-	}
 	var tb [32]byte
 	if _, err := rand.Read(tb[:]); err != nil {
 		return nil, err
@@ -259,9 +258,6 @@ func newApp() (*App, error) {
 			a.network = n
 		}
 	}
-	if a.network != nil {
-		a.loadBundledBootstrap()
-	}
 	if ok, e := cryptoSelfTest(); e != nil {
 		a.cryptoError = e.Error()
 		a.addLog("Błąd testu ML-DSA-87: " + e.Error())
@@ -273,62 +269,6 @@ func newApp() (*App, error) {
 	return a, nil
 }
 
-func (a *App) loadBundledBootstrap() {
-	b:=[]byte(testBootstrap)
-	var m aq.BootstrapManifest
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		a.addLog("bootstrap.json odrzucony: " + err.Error())
-		return
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		a.addLog("bootstrap.json odrzucony: dodatkowe dane JSON")
-		return
-	}
-	n := a.currentNetwork()
-	if n == nil || m.NetworkID != n.NetworkID() {
-		a.addLog("bootstrap.json odrzucony: inny Network ID")
-		return
-	}
-	if m.ExpiresAt != 0 && time.Now().Unix() > m.ExpiresAt {
-		a.addLog("bootstrap.json wygasł")
-		return
-	}
-	id := n.NetworkID().String()
-	a.mu.RLock()
-	existing := append([]string(nil), a.peerBook[id]...)
-	a.mu.RUnlock()
-	seen := map[string]bool{}
-	merged := make([]string, 0, len(existing)+len(m.Peers))
-	for _, p := range existing {
-		if q, err := normalizeDesktopPeer(p); err == nil && q != "" && !seen[q] {
-			seen[q] = true
-			merged = append(merged, q)
-		}
-	}
-	for _, p := range m.Peers {
-		if len(merged) >= 64 {
-			break
-		}
-		q, err := normalizeDesktopPeer(p)
-		if err != nil || q == "" || seen[q] {
-			continue
-		}
-		seen[q] = true
-		merged = append(merged, q)
-	}
-	sort.Strings(merged)
-	a.mu.Lock()
-	a.peerBook[id] = merged
-	a.mu.Unlock()
-	if err := a.savePeerBook(); err != nil {
-		a.addLog("Nie zapisano bootstrap peerów: " + err.Error())
-		return
-	}
-	a.addLog(fmt.Sprintf("bootstrap.json: %d peerów startowych", len(merged)))
-}
 
 func (a *App) addLog(s string) {
 	a.mu.Lock()
@@ -460,6 +400,7 @@ func (a *App) state() appState {
 func (a *App) startupSnapshot() desktopStartupState {
 	a.mu.RLock()
 	out := desktopStartupState{
+		LANRounds:a.lanRounds, LANHits:a.lanHits,
 		Version: desktopVersion, NetworkLoaded: a.network != nil,
 		NodeRunning: a.nodeRun, Error: a.nodeErr,
 	}
@@ -498,16 +439,17 @@ func (a *App) startupSnapshot() desktopStartupState {
 	}
 	out.Height, out.Peers = st.Height, st.Peers
 	if node!=nil{
-		height,at:=node.LastPeerReport()
+		height,at,count:=node.LastPeerReport()
+		out.Recent=count
 		if !at.IsZero(){
 			age:=int(time.Since(at)/time.Second)
 			out.PeerHeight,out.PeerAge=height,&age
 		}
 	}
-	if st.Peers == 0 || (node!=nil && (out.PeerAge==nil || *out.PeerAge>120)) {
+	if st.Peers == 0 || (node!=nil && (out.Recent==0 || out.PeerAge==nil || *out.PeerAge>60)) {
 		out.Phase, out.Message = "searching", "Sprawdzanie dostępnych peerów P2P..."
 	} else {
-		out.Phase, out.Message = "connected", "Połączono z peerami. Lokalny łańcuch może nadal się synchronizować."
+		out.Phase, out.Message = "connected", "Odebrano odpowiedź P2P. Synchronizacja niepotwierdzona."
 	}
 	return out
 }
@@ -729,60 +671,7 @@ func (a *App) savePeerBook() error {
 }
 
 func (a *App) handleNetworkPeers(w http.ResponseWriter, r *http.Request) {
-	var q struct {
-		Peers []string `json:"Peers"`
-	}
-	if err := readBody(r, &q); err != nil {
-		apiError(w, 400, err)
-		return
-	}
-	n := a.currentNetwork()
-	if n == nil {
-		apiError(w, 400, errors.New("brak sieci"))
-		return
-	}
-	if len(q.Peers) > 16 {
-		apiError(w, 400, errors.New("maksymalnie 16 peerów"))
-		return
-	}
-	seen := map[string]bool{}
-	peers := make([]string, 0, len(q.Peers))
-	for _, raw := range q.Peers {
-		p, err := normalizeDesktopPeer(raw)
-		if err != nil {
-			apiError(w, 400, err)
-			return
-		}
-		if p == "" || seen[p] {
-			continue
-		}
-		seen[p] = true
-		peers = append(peers, p)
-	}
-	sort.Strings(peers)
-	wasRunning := false
-	a.mu.RLock()
-	wasRunning = a.nodeRun
-	a.mu.RUnlock()
-	if wasRunning {
-		a.stopMiner()
-		a.stopNode()
-	}
-	a.mu.Lock()
-	a.peerBook[n.NetworkID().String()] = peers
-	a.mu.Unlock()
-	if err := a.savePeerBook(); err != nil {
-		apiError(w, 500, err)
-		return
-	}
-	a.addLog(fmt.Sprintf("Zapisano %d peerów bootstrap", len(peers)))
-	if wasRunning {
-		if err := a.startNode(); err != nil {
-			apiError(w, 500, err)
-			return
-		}
-	}
-	writeJSON(w, map[string]any{"ok": true, "peers": peers})
+	apiError(w,403,errors.New("Ręczne adresy są wyłączone w trybie P2P Direct"))
 }
 
 func lan24Candidates(ip net.IP, port int) []string {
@@ -885,6 +774,9 @@ func (a *App) discoverLANPeersOnce() {
 	}
 	wg.Wait()
 	close(hits)
+	a.mu.Lock()
+	if a.node==node {a.lanRounds++; a.lanHits=len(hits)}
+	a.mu.Unlock()
 	for h := range hits {
 		node.AddLocalPeer(h.peer)
 		a.addLog("LAN peer wykryty automatycznie: " + h.peer)
@@ -912,6 +804,12 @@ func probeAuronQPeer(peer string, networkID aq.Hash) bool {
 	return probeAuronQPeerWithTimeout(peer, networkID, 1500*time.Millisecond)
 }
 
+func directConfig(in *aq.NetworkConfig) *aq.NetworkConfig {
+	c := *in
+	c.SeedPeers, c.DNSSeeds, c.BootstrapManifests = nil,nil,nil
+	return &c
+}
+
 func (a *App) startNode() (startErr error) {
 	a.mu.Lock()
 	if a.nodeRun {
@@ -927,6 +825,7 @@ func (a *App) startNode() (startErr error) {
 		a.mu.Unlock()
 		return errors.New("najpierw zaimportuj network.json")
 	}
+	n = directConfig(n)
 	a.nodeStarting = true
 	a.replay = replayStatus{}
 	a.replayStart = time.Now()
@@ -980,17 +879,14 @@ func (a *App) startNode() (startErr error) {
 	a.nodeStage = "Przygotowywanie połączeń sieci P2P..."
 	a.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	a.mu.RLock()
-	peers := append([]string(nil), a.peerBook[n.NetworkID().String()]...)
-	a.mu.RUnlock()
-	peerStore := filepath.Join(networkNodeDir, "public-peers.json")
 	advertise := strings.TrimSpace(os.Getenv("AURONQ_ADVERTISE"))
-	node := aq.NewNode(chain, aq.NodeConfig{Listen: "[::]:18444", Advertise: advertise, Peers: peers, PeerStorePath: peerStore})
+	node := aq.NewNode(chain, aq.NodeConfig{Listen: "[::]:18444", Advertise: advertise})
 	if advertise != "" {
 		a.addLog("Public advertise: " + advertise)
 	}
 	a.mu.Lock()
 	a.node = node
+	a.lanRounds,a.lanHits=0,0
 	a.chain = chain
 	a.nodeCancel = cancel
 	a.nodeRun = true
