@@ -49,4 +49,30 @@ func TestWalletBoundedSelection(t *testing.T) {
 	if _, _, err = w.BuildTransaction(us[:1], addr, Coin, network); err == nil || !strings.Contains(err.Error(), "insufficient funds") {
 		t.Fatalf("expected insufficient funds including fee, got %v", err)
 	}
+
+	// Synthetic fragmented balance: 749 entries, including 125 sub-coin rewards.
+	rewards := make([]UTXORecord, 749)
+	for i := range rewards {
+		rewards[i] = us[0]
+		rewards[i].OutPoint.Index = uint32(i)
+		rewards[i].UTXO.Out.Value = 49 * Coin
+		if i < 125 {
+			rewards[i].UTXO.Out.Value = Coin / 10
+		}
+	}
+	tx, _, err = w.BuildTransaction(rewards, addr, 100*Coin, network)
+	if err != nil || len(tx.Inputs) != 3 {
+		t.Fatalf("fragmented send: %d inputs, %v", len(tx.Inputs), err)
+	}
+	max, cost, count := MaxWalletSend(rewards)
+	if count != 17 || max+cost != 17*49*Coin || cost != EstimateFee(17, 2) {
+		t.Fatalf("wrong maximum: %d fee %d count %d", max, cost, count)
+	}
+	tx, fee, err = w.BuildTransaction(rewards, addr, max, network)
+	if err != nil || len(tx.Outputs) != 1 || tx.Outputs[0].Value != max || fee != cost || len(tx.Inputs) != count {
+		t.Fatalf("self-payment does not match quote: %v", err)
+	}
+	if _, _, err = w.BuildTransaction(rewards, addr, max+1, network); err == nil {
+		t.Fatal("one atom above maximum accepted")
+	}
 }

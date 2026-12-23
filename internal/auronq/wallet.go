@@ -118,6 +118,28 @@ func EstimateFee(inputCount, outputCount int) uint64 {
 	return uint64((size+999)/1000) * MinRelayFeePerKB
 }
 
+// MaxWalletSend quotes a single payment from the supplied spendable snapshot.
+// It never loads a key, signs, or submits. Skip inputs worth less than their fee.
+func MaxWalletSend(us []UTXORecord) (amount, fee uint64, inputs int) {
+	us = append([]UTXORecord(nil), us...)
+	sort.SliceStable(us, func(i, j int) bool { return us[i].UTXO.Out.Value > us[j].UTXO.Out.Value })
+	var total uint64
+	for i, u := range us {
+		if walletSignedSize(i+1, 2) > MaxTxBytes {
+			break
+		}
+		if u.UTXO.Out.Value > MaxSupplyAtoms-total {
+			return 0, 0, 0
+		}
+		total += u.UTXO.Out.Value
+		cost := EstimateFee(i+1, 2)
+		if total > cost && total-cost > amount {
+			amount, fee, inputs = total-cost, cost, i+1
+		}
+	}
+	return
+}
+
 func (w *Wallet) BuildTransaction(utxos []UTXORecord, to string, amount uint64, network byte) (Transaction, uint64, error) {
 	if amount == 0 {
 		return Transaction{}, 0, errors.New("amount must be positive")

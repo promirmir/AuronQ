@@ -344,6 +344,7 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/wallet/delete", a.guard(a.handleWalletDelete))
 	mux.HandleFunc("/api/wallet/export", a.handleWalletExport)
 	mux.HandleFunc("/api/wallet/history", a.handleWalletHistory)
+	mux.HandleFunc("/api/send/limit", a.guard(a.handleSendLimit))
 	mux.HandleFunc("/api/send", a.guard(a.handleSend))
 	mux.HandleFunc("/api/miner/start", a.guard(a.handleMinerStart))
 	mux.HandleFunc("/api/miner/stop", a.guard(a.handleMinerStop))
@@ -1100,6 +1101,40 @@ func (a *App) handleWalletHistory(w http.ResponseWriter, r *http.Request) {
 		"height":  chain.Height(),
 		"items":   items,
 	})
+}
+
+// Read-only quote; use the local chain, not a balance supplied by the UI.
+func (a *App) handleSendLimit(w http.ResponseWriter, r *http.Request) {
+	var q struct{ Wallet string }
+	if err := readBody(r, &q); err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	p, err := a.walletPath(q.Wallet)
+	if err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	b, err := os.ReadFile(p)
+	var wf aq.WalletFile
+	if err != nil || json.Unmarshal(b, &wf) != nil || wf.Address == "" {
+		apiError(w, 400, errors.New("nie można odczytać adresu portfela"))
+		return
+	}
+	a.mu.RLock()
+	chain, running := a.chain, a.nodeRun
+	a.mu.RUnlock()
+	if !running || chain == nil {
+		apiError(w, 400, errors.New("node nie jest uruchomiony"))
+		return
+	}
+	us, err := chain.UTXOsForAddress(wf.Address, false)
+	if err != nil {
+		apiError(w, 400, err)
+		return
+	}
+	max, fee, count := aq.MaxWalletSend(us)
+	writeJSON(w, map[string]any{"ok": true, "address": wf.Address, "max": aq.FormatAmount(max), "fee": aq.FormatAmount(fee), "inputs": count})
 }
 
 func (a *App) handleSend(w http.ResponseWriter, r *http.Request) {
